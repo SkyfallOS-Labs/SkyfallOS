@@ -1,0 +1,84 @@
+# Skyfall
+
+[English](README.md) · **Português**
+
+Uma barra de voz no topo do monitor principal. O Skyfall pode abrir aplicativos, interagir com o monitor selecionado, criar notas por ditado e desenhar uma camada transparente que deixa os cliques passarem.
+
+**macOS 14+ · Tauri 2 · Rust · TypeScript · MIT**
+
+## Primeiros comandos
+
+Abra os ajustes, cole sua chave e escolha **Salvar e ouvir**. Permita o acesso ao microfone. O indicador verde acompanha o volume da entrada. Diga **“Oi, você está me ouvindo?”**. Após a transcrição, o Skyfall responde na tela. Essa saudação dispensa captura de tela.
+
+A barra reconhece uma pausa de cerca de 0,8 segundo, transcreve a fala, executa o pedido e volta a escutar. Aguarde o indicador verde antes da próxima frase. Diga **“parar”** ou pressione **⌘ ⇧ K** para interromper. Clique no microfone ou use **⌘ ⇧ Espaço** para retomar.
+
+| Pedido | Resultado esperado |
+| --- | --- |
+| Abra a calculadora | Abre o aplicativo localmente, sem captura de tela. |
+| Liste minhas notas | Exibe até 12 títulos do app Notas. |
+| Confira o erro no código que está na tela | Envia uma imagem do monitor para análise e mostra a resposta. |
+| Abra o bloco de notas e anote o que eu falar | Cria um documento no Editor de Texto. Cada frase seguinte vira um parágrafo. |
+| Fim do ditado | Mantém o documento aberto e volta ao modo de comandos. |
+| Digite hello no Slack | Ativa o Slack e usa visão para localizar o campo de mensagem. Confira a conversa aberta antes de começar. |
+| Mostre onde fica a busca | O modelo pode indicar um ponto com um círculo e uma legenda. |
+
+O modo **Automático** vem ativado. Desative-o para revisar cada ação de controle proposta pelo modelo. Cada tarefa visual pausa após 12 passos. O agente recebe até dez pedidos anteriores e seus resultados para interpretar referências na conversa. Abra **Atividade** nos ajustes para consultar o histórico.
+
+## Configuração
+
+| Serviço | Endpoint padrão | Modelo inicial |
+| --- | --- | --- |
+| Visão | https://api.openai.com/v1/chat/completions | gpt-6-luna |
+| Voz | https://api.openai.com/v1/audio/transcriptions | gpt-transcribe |
+
+Escolha um provedor compatível com Chat Completions multimodal e respostas JSON. A transcrição aceita um endpoint multipart que receba WAV e retorne um campo de texto chamado `text`. Cada serviço aceita sua própria chave. Se os dois endereços têm a mesma origem, a voz pode reutilizar a chave de visão. HTTP é aceito apenas em loopback.
+
+O app roda localmente. O provedor de transcrição recebe o áudio após cada pausa detectada ou ao completar 45 segundos de fala. O provedor de visão recebe o comando, o contexto recente, as ações da tarefa e um JPEG do monitor selecionado por passo. As janelas do Skyfall são excluídas da captura. As chamadas saem diretamente do Rust. O Skyfall guarda as chaves, os modelos e os endereços nas Chaves do macOS. O painel mostra se existe uma chave salva. Para apagá-la, use **Remover chaves salvas**. As capturas e o histórico ficam em memória. O Skyfall não impõe cota semanal. Cada serviço aplica seus preços, limites e políticas de retenção. Interromper uma tarefa pode deixar chamadas já enviadas na fatura.
+
+### Permissões do Mac
+
+Em **Ajustes do Sistema → Privacidade e Segurança**, permita Microfone para falar, Gravação de Tela para compartilhar o monitor, Acessibilidade para executar cliques e teclas e Automação para controlar o Editor de Texto e o Notas. Confira o estado em **Ajustes do Skyfall → Gravação de Tela**. Você também pode clicar em **Compartilhar monitor pelo macOS** e selecionar uma tela no seletor do sistema. O app testa uma captura local, descarta a imagem e usa a seleção durante a sessão. Na primeira abertura o Skyfall pede Gravação de Tela e Acessibilidade. Reinicie o app se o sistema solicitar. Sem Gravação de Tela, o agente continua funcionando sem ver o monitor: abre apps, digita e usa atalhos no app em primeiro plano, mas não clica. Se uma versão anterior continuar autorizada e o app indicar acesso pendente, remova a entrada antiga em Privacidade e Segurança e adicione a cópia instalada de Skyfall.app.
+
+A barra usa Liquid Glass nos sistemas compatíveis e o efeito HUD em versões anteriores. Em **Monitor para visão e respostas**, escolha uma tela por vez. A barra continua no monitor principal. O agente interrompe a tarefa se a tela selecionada mudar de posição ou for desconectada. Cada tarefa visual usa imagens sucessivas. O app mantém até quatro trechos de áudio pendentes e oito comandos transcritos na fila. Parar cancela as solicitações pendentes e limpa a fila.
+
+## Desenvolvimento
+
+A compilação padrão usa assinatura ad hoc. Para manter uma identidade estável entre instalações locais, assine cada pacote com o mesmo certificado Apple Development.
+
+```sh
+codesign --force --sign "Apple Development" --options runtime --timestamp=none --entitlements src-tauri/Entitlements.plist src-tauri/target/debug/bundle/macos/Skyfall.app
+```
+
+Use Node 22, pnpm 10, Rust estável e Xcode com as ferramentas de linha de comando.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+```
+
+Para gerar o aplicativo local, execute `pnpm tauri build --debug --bundles app`. Abra `src-tauri/target/debug/bundle/macos/Skyfall.app`.
+
+```sh
+pnpm typecheck
+pnpm test
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+Contribuições seguem Git Flow. Abra uma branch `feature/*` a partir de `develop`. A branch `main` recebe as versões publicadas.
+
+[Licença MIT](LICENSE)
+
+## Diagnóstico
+
+O Skyfall guarda um registro local para entender o que o agente fez. Nada sai do Mac e as chaves nunca são gravadas.
+
+- `~/Library/Logs/Skyfall/agent.log` é o índice legível: tarefas, passos, ações, voz ouvida e ruído descartado.
+- `~/Library/Logs/Skyfall/tasks/<data>-<pedido>/` guarda uma pasta por tarefa, mantendo as 40 mais recentes:
+  - `step-NN.jpg` mostra exatamente a imagem enviada ao modelo em cada passo.
+  - `final.jpg` mostra a tela depois da tarefa.
+  - `events.jsonl` traz um evento por linha: o pedido e o contexto enviados, a resposta bruta do modelo, os tokens usados, cada ação com o ponto real na tela e na imagem, o resultado e o tempo, e o foco depois da ação (app, janela, papel do elemento e início do texto).
+
+O registro pode conter trechos do que estava na tela. Apague a pasta quando quiser.
+

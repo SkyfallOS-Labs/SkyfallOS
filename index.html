@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Skyfall</title>
+  </head>
+  <body>
+    <main>
+      <div id="bar">
+        <button id="mic" title="Conversar · ⌘ ⇧ Espaço" aria-label="Conversar">
+          <i data-lucide="mic"></i>
+        </button>
+        <div
+          id="signal"
+          role="status"
+          aria-label="Pausado"
+          data-tauri-drag-region
+        ></div>
+        <button id="approve" hidden title="Permitir ação">
+          <i data-lucide="check"></i>
+        </button>
+        <button id="settings" title="Ajustes" aria-label="Ajustes">
+          <i data-lucide="settings-2"></i>
+        </button>
+      </div>
+      <section id="drawer" hidden>
+        <form id="prefs" autocomplete="off">
+          <h2>Voz e visão</h2>
+          <label
+            >Chave da API<input
+              id="key"
+              type="password"
+              placeholder="Cole sua chave aqui"
+              autocomplete="off"
+          /></label>
+          <small id="keyState"></small>
+          <p>
+            As chaves ficam nas Chaves do macOS. Após cada pausa, sua fala vai
+            para a transcrição. Tarefas visuais compartilham apenas o monitor
+            selecionado.
+          </p>
+          <label
+            >Monitor para visão e respostas<select id="display"></select
+          ></label>
+          <button id="permission" type="button">
+            Gravação de Tela · verificar acesso
+          </button>
+          <button type="button" id="share">
+            Compartilhar monitor pelo macOS
+          </button>
+          <label class="toggle"
+            ><input id="auto" type="checkbox" checked /> Executar ações
+            automaticamente</label
+          >
+          <details>
+            <summary>Modelos e conexões</summary>
+            <label
+              >Modelo de visão<input id="model" value="gpt-6-luna" required
+            /></label>
+            <label
+              >Endpoint de visão<input
+                id="url"
+                type="url"
+                value="https://api.openai.com/v1/chat/completions"
+                required
+            /></label>
+            <label
+              >Modelo de voz<input id="speechModel" value="gpt-transcribe" required
+            /></label>
+            <label
+              >Endpoint de voz<input
+                id="speechUrl"
+                type="url"
+                value="https://api.openai.com/v1/audio/transcriptions"
+                required
+            /></label>
+            <label
+              >Chave de voz<input
+                id="speechKey"
+                type="password"
+                placeholder="Usar a mesma chave para a mesma origem"
+            /></label>
+          </details>
+          <button type="button" id="forget" hidden>
+            Remover chaves salvas
+          </button>
+          <output id="status" role="status"></output>
+          <button id="save">Salvar e ouvir</button>
+        </form>
+        <details>
+          <summary>Atividade</summary>
+          <ol id="history"></ol>
+        </details>
+        <button id="quit">Encerrar Skyfall</button>
+      </section>
+    </main>
+    <div hidden id="pointer">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 2.5 20.5 10l-7.3 2.2L10 20z" /></svg
+      ><span></span>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

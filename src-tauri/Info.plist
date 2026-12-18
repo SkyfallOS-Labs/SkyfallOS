@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key>
+<string>Gravar o comando de voz enquanto você fala com o Skyfall.</string>
+<key>NSAppleEventsUsageDescription</key><string>Criar documentos de ditado no Editor de Texto e listar títulos no Notas quando solicitado.</string></dict></plist>

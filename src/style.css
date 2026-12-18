@@ -1,0 +1,345 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  color: white;
+  font:
+    13px -apple-system,
+    system-ui,
+    sans-serif;
+}
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+main {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(130deg, #33405dc9, #121523c7);
+  border: 1px solid #ffffff47;
+  box-shadow:
+    inset 0 1px 0 #ffffff35,
+    inset 0 -1px 6px #0002;
+  border-radius: 23px;
+  overflow: hidden;
+}
+#bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px;
+  height: 44px;
+  flex: none;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button {
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  padding: 8px 12px;
+}
+button:hover,
+summary:hover {
+  background: #ffffff1a;
+}
+#bar button {
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+button svg {
+  width: 17px;
+  height: 17px;
+}
+#mic,
+#save,
+#approve {
+  background: linear-gradient(135deg, #b1faff, #c1c0ff);
+  color: #101e37;
+  box-shadow: inset 0 1px 1px #fff9;
+}
+[data-mode="running"] #mic,
+[data-mode="transcribing"] #mic,
+[data-mode="listening"] #mic {
+  background: #86ffdc;
+  box-shadow: 0 0 12px #50f1c863;
+}
+#signal {
+  width: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  height: 32px;
+  cursor: grab;
+}
+#signal i {
+  width: 3px;
+  height: 4px;
+  border-radius: 4px;
+  background: #c5d0ea;
+  transition: height 85ms;
+  pointer-events: none;
+}
+[data-mode="listening"] #signal i {
+  background: #8fffe0;
+}
+[data-mode="transcribing"] #signal i,
+[data-mode="running"] #signal i {
+  background: #c0bcff;
+}
+#permission {
+  background: #ffffff12;
+  margin-bottom: 10px;
+}
+#permission:disabled {
+  color: #86ffdc;
+  cursor: default;
+}
+#drawer {
+  overflow: auto;
+  flex: 1;
+  padding: 0 22px 16px;
+  background: #151824b8;
+}
+h2 {
+  margin: 16px 0;
+  font-size: 18px;
+}
+label {
+  display: block;
+  margin: 10px 0;
+  color: #e0e6ef;
+}
+select,
+input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 9px;
+  background: #080c175c;
+  border: 1px solid #ffffff33;
+}
+input[type="checkbox"] {
+  accent-color: #93f2df;
+}
+p,
+output,
+li {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d4dbea;
+  overflow-wrap: anywhere;
+}
+summary {
+  padding: 11px 0;
+}
+details {
+  border-top: 1px solid #ffffff24;
+  margin: 10px 0;
+}
+#save {
+  width: 100%;
+  padding: 11px;
+  font-weight: 600;
+  margin: 12px 0;
+}
+#quit {
+  color: #ffbac5;
+  margin: auto;
+}
+#card,
+#pointer span {
+  position: absolute;
+  background: #08090df7;
+  color: white;
+  border: 1px solid #ffffff30;
+  box-shadow: 0 10px 38px #0004;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#card {
+  top: 106px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(720px, 84vw);
+  max-height: 75vh;
+  overflow: hidden;
+  padding: 18px 26px;
+  border-radius: 22px;
+  background: #000000eb;
+  border-color: #ffffff24;
+  font: 500 22px/1.45 system-ui;
+  letter-spacing: -0.3px;
+  animation: card-in 0.22s ease-out;
+}
+#card.long {
+  font-size: 17px;
+}
+#card.typing::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: #90ffdd;
+  animation: caret 0.8s steps(1) infinite;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.98);
+  }
+}
+#pointer {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  margin: -3px 0 0 -3px;
+  transition:
+    left 0.26s cubic-bezier(0.3, 0.7, 0.2, 1),
+    top 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
+  filter: drop-shadow(0 3px 8px #0009);
+}
+#pointer svg {
+  width: 30px;
+  height: 30px;
+  fill: #90ffdd;
+  stroke: #0b1016;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+#pointer span {
+  padding: 6px 12px;
+  border-radius: 10px;
+  max-width: 250px;
+  width: max-content;
+  font-size: 14px;
+}
+#pointer span:empty {
+  display: none;
+}
+#keyState {
+  display: block;
+  margin: -4px 0 8px;
+  font-size: 12px;
+  color: #ffffffa0;
+}
+#keyState[data-saved="true"] {
+  color: #90ffdd;
+}
+#heard {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, 80vw);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #000000c0;
+  color: #ffffffb8;
+  font: 400 14px/1.3 system-ui;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Drawings the agent leaves on screen: boxes, labels and highlights. */
+#drawings {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.drawing {
+  position: absolute;
+  display: flex;
+  box-sizing: border-box;
+  transition:
+    left 0.3s ease,
+    top 0.3s ease,
+    width 0.3s ease,
+    height 0.3s ease;
+  animation: card-in 0.25s ease-out;
+}
+.drawing span {
+  color: white;
+  background: #000000e6;
+  border: 1px solid #ffffff26;
+  box-shadow: 0 10px 34px #0005;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 500 18px/1.45 system-ui;
+}
+.drawing.card span {
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 14px 18px;
+  border-radius: 18px;
+  align-self: flex-start;
+}
+.drawing.label {
+  align-items: flex-end;
+  justify-content: center;
+}
+.drawing.label span {
+  max-width: 100%;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font: 600 20px/1.3 system-ui;
+  text-align: center;
+}
+.drawing.highlight {
+  border: 3px solid #90ffdd;
+  border-radius: 8px;
+  background: #90ffdd14;
+  box-shadow: 0 0 0 1px #0008, 0 0 24px #90ffdd55;
+}
+.drawing.highlight span {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -3px;
+  width: max-content;
+  max-width: min(520px, 80vw);
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+.drawing.highlight.flip span {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.drawing.fresh span {
+  animation: pulse 0.5s ease-out;
+}
+@keyframes pulse {
+  from {
+    border-color: #90ffdd;
+    box-shadow: 0 0 0 3px #90ffdd55;
+  }
+}
