@@ -82,7 +82,9 @@ pub async fn note(
 pub fn description(action: &Action) -> String {
     match action {
         Action::Open { app } => format!("Abrir {app}?"),
-        Action::Type { text } => format!("Digitar “{text}”?"),
+        Action::Click { .. } => "Clicar no ponto indicado?".into(),
+        Action::MultiClick { count, .. } => format!("Clicar {count} vezes no ponto indicado?"),
+        Action::Type { text } => format!("Digitar {text:?}?"),
         Action::Key { key } => format!("Pressionar {key}?"),
         Action::Drag { to_x, to_y, .. } => format!(
             "Arrastar até {:.0}%, {:.0}% da tela?",

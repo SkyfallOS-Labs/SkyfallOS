@@ -51,7 +51,9 @@ Skyfall reads the focused document through macOS Accessibility without selecting
 - After a local change, Skyfall can send just the changed region with surrounding controls. It can request a full view again. While waiting for a result it can sample locally for up to four seconds per wait.
 - Static highlights with enough visual detail follow horizontal or vertical motion on the selected display. Skyfall samples locally about every 350 ms while tracking, even after the task ends. These samples stay out of the activity log and provider requests. A lost match hides the highlight until it returns. Low-detail targets remain fixed. Clear drawings or stop listening to end tracking.
 
-**Auto** mode is on by default. Turn it off to review each control action the model proposes. Each visual task pauses after 20 steps. From the last ten turns, Skyfall sends the two most recent and up to three shorter excerpts matching words in the request. Open **Activity** in settings to see the history.
+The island asks before each model-proposed click, drag, scroll, text entry, key combination or app launch, even in **Auto** mode. Check the preview and the highlighted point. The white check allows one action. The × cancels the task. Requests expire after 60 seconds. The guard checks the foreground window again before desktop input, but content inside it can still change.
+
+**Auto** is on by default for reading, waiting and drawing. Turn it off to review those steps too. Direct local commands such as launching an app by name and TextEdit dictation stay separate from model actions. Each visual task pauses after 20 steps. From the last ten turns, Skyfall sends the two most recent and up to three shorter excerpts matching words in the request. Open **Activity** in settings to see the history.
 
 ## Configuration
 

@@ -28,7 +28,9 @@ Em **Provedor**, escolha GPT, Claude, Gemini ou **Outro** para uma conexão pers
 | Digite hello no Slack | Ativa o Slack e usa visão para localizar o campo de mensagem. Confira a conversa aberta antes de começar. |
 | Mostre onde fica a busca | O modelo pode indicar um ponto com um círculo e uma legenda. |
 
-O modo **Automático** vem ativado. Desative-o para revisar cada ação de controle proposta pelo modelo. Cada tarefa visual pausa após 12 passos. O agente recebe até dez pedidos anteriores e seus resultados para interpretar referências na conversa. Abra **Atividade** nos ajustes para consultar o histórico.
+A ilha pede confirmação para cada clique, arraste, rolagem, digitação, atalho ou abertura de app propostos pelo modelo, mesmo no modo **Automático**. Confira a prévia e o ponto destacado. O botão branco com ✓ permite uma ação. O × cancela a tarefa. O pedido expira em 60 segundos. O Skyfall confere novamente a janela em primeiro plano antes de controlar o Mac, mas o conteúdo dela ainda pode mudar.
+
+O modo **Automático** vem ativado para leitura, espera e desenhos. Desative-o para revisar essas etapas também. Comandos locais diretos, como abrir um app pelo nome e ditar no Editor de Texto, continuam separados das ações do modelo. Cada tarefa visual pausa após 12 passos. O agente recebe até dez pedidos anteriores e seus resultados para interpretar referências na conversa. Abra **Atividade** nos ajustes para consultar o histórico.
 
 ## Configuração
 

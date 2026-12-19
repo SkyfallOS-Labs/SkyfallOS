@@ -11,6 +11,7 @@ import {
   Mic,
   MicOff,
   Check,
+  X,
   KeyRound,
   Monitor,
   Sparkles,
@@ -39,7 +40,7 @@ type Drawing = {
   h: number;
   text: string;
 };
-type Step = { action: Action; approve: boolean; usage?: number };
+type Step = { action: Action; approvalId: number | null; usage?: number };
 
 if (location.search === "?overlay") {
   const pointer = el("pointer");
@@ -168,7 +169,33 @@ if (location.search === "?overlay") {
       if (card.scrollHeight <= innerHeight * 0.72) break;
     }
   }
+  let reviewing = false;
+  void listen<{ id: number; message: string }>(
+    "review",
+    ({ payload: { id, message } }) => {
+      reviewing = true;
+      window.clearTimeout(timeout);
+      pointer.hidden = true;
+      card.classList.remove("leaving");
+      card.textContent = message;
+      card.hidden = false;
+      fit(message);
+      place();
+      const fits =
+        card.scrollHeight <= card.clientHeight &&
+        card.scrollWidth <= card.clientWidth &&
+        card.offsetTop + card.offsetHeight <= innerHeight &&
+        card.offsetLeft + card.offsetWidth <= innerWidth;
+      void invoke("review_rendered", { id, fits });
+    },
+  );
+  void listen("review-end", () => {
+    if (!reviewing) return;
+    reviewing = false;
+    pointer.hidden = card.hidden = true;
+  });
   void listen<string>("card", ({ payload }) => {
+    if (reviewing) return;
     pointer.hidden = true;
     window.clearTimeout(timeout);
     // The whole answer is laid out at once, so the card never grows or jumps;
@@ -234,6 +261,7 @@ if (location.search === "?overlay") {
       Mic,
       MicOff,
       Check,
+      X,
       KeyRound,
       Monitor,
       Sparkles,
@@ -300,7 +328,7 @@ function panel() {
     signal.setAttribute("aria-label", label);
     signal.title = label;
     el("mic").title = next === "idle" ? "Conversar" : "Parar · " + stopHint();
-    if (next === "idle") el("approve").hidden = true;
+    if (next === "idle") review(null);
     bars.forEach((bar) => (bar.style.height = ""));
   }
   function drawer(open = false) {
@@ -623,16 +651,31 @@ function panel() {
       pending.unshift(...steered);
       steered = [];
       if (id === version) {
-        el("approve").hidden = true;
+        review(null);
         change(transcribing ? "transcribing" : "listening");
       }
     }
   }
-  el("approve").onclick = () => {
-    el("approve").hidden = true;
-    status("Executando…");
-    void control("approve").catch(status);
-  };
+  let reviewId: number | null = null;
+  function review(id: number | null) {
+    reviewId = id;
+    el("review").hidden = id === null;
+    field("approve").disabled = true;
+    if (id === null) return;
+    // Let the target settle and avoid carrying a double click into the next step.
+    window.setTimeout(() => {
+      if (reviewId === id) field("approve").disabled = false;
+    }, 600);
+  }
+  function decide(event: MouseEvent, allow: boolean) {
+    if (!event.isTrusted || reviewId === null) return;
+    const id = reviewId;
+    review(null);
+    status(allow ? "Executando…" : "Ação recusada.");
+    void invoke("decide", { id, allow }).catch(status);
+  }
+  el("approve").onclick = (event) => decide(event, true);
+  el("deny").onclick = (event) => decide(event, false);
 
   // Act only on the whole request. A short pause splits one sentence into two
   // clips; running the first half alone gives an answer that the second half
@@ -800,9 +843,12 @@ function panel() {
     });
   });
   void listen<string>("notice", ({ payload }) => status(payload));
-  void listen<Step>("step", ({ payload: { action, approve, usage } }) => {
+  void listen<Step>("step", ({ payload: { action, approvalId, usage } }) => {
     if (mode !== "running") return;
-    el("approve").hidden = !approve;
+    review(approvalId);
+    if (approvalId !== null) {
+      el("approve").title = "Permitir uma vez · " + describe(action);
+    }
     if (
       action.kind === "done" ||
       action.kind === "ask" ||
