@@ -1,5 +1,7 @@
 # Skyfall
 
+![Ilustração do Skyfall destacando um arquivo no Finder após um comando de voz](docs/skyfall-desktop.webp)
+
 [English](README.md) · **Português**
 
 Uma barra de voz no topo do monitor principal. O Skyfall pode abrir aplicativos, interagir com o monitor selecionado, criar notas por ditado e desenhar uma camada transparente que deixa os cliques passarem.

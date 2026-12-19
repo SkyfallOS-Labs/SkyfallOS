@@ -1,5 +1,7 @@
 # Skyfall
 
+![Illustration of Skyfall highlighting a file in Finder after a voice command](docs/skyfall-desktop.webp)
+
 **English** · [Português](README.pt-BR.md)
 
 A voice bar that sits at the top of your main display. Talk to it, and Skyfall opens apps, works on the display you pick, writes notes from dictation, and draws hints on a transparent overlay that lets clicks pass through.
