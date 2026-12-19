@@ -93,6 +93,45 @@ svg.lucide {
   padding: 0;
   border-radius: 15px;
 }
+/* Split the collapsed 172pt window into the island and a separate decision pill. */
+main:has(#review:not([hidden])) {
+  position: relative;
+}
+main:has(#review:not([hidden])) #bar {
+  padding-right: 86px;
+}
+main:has(#review:not([hidden])) :is(#settings, #hide) {
+  display: none;
+}
+main:has(#drawer[hidden]):has(#review:not([hidden])) {
+  background: transparent;
+  border-color: transparent;
+}
+main:has(#drawer[hidden]):has(#review:not([hidden])) #bar {
+  width: 88px;
+  padding-right: 8px;
+  background: #000;
+  border-radius: 22px;
+}
+#review {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 22px;
+  background: #000;
+}
+#review button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  padding: 0;
+}
+#review svg {
+  stroke-width: 2.5;
+}
 #approve {
   background: var(--accent);
   color: #000;
@@ -659,9 +698,6 @@ main:has(#drawer[hidden]) #bar:active {
 }
 #bar #hide {
   width: 20px;
-}
-#bar:has(#approve:not([hidden])) #hide {
-  display: none;
 }
 #signal {
   min-width: 0;

@@ -12,19 +12,28 @@
           <i data-lucide="mic-off"></i><i data-lucide="mic"></i>
         </button>
         <span id="signal" role="status" aria-label="Pausado"></span>
-        <button
-          id="approve"
-          hidden
-          title="Permitir ação"
-          aria-label="Permitir ação"
-        >
-          <i data-lucide="check"></i>
-        </button>
         <button id="hide" title="Ocultar e parar" aria-label="Ocultar e parar">
           −
         </button>
         <button id="settings" title="Ajustes" aria-label="Ajustes">
           <i data-lucide="settings"></i>
+        </button>
+      </div>
+      <div id="review" role="group" aria-label="Confirmar ação" hidden>
+        <button
+          id="deny"
+          title="Recusar e cancelar tarefa"
+          aria-label="Recusar e cancelar tarefa"
+        >
+          <i data-lucide="x"></i>
+        </button>
+        <button
+          id="approve"
+          title="Permitir uma vez"
+          aria-label="Permitir uma vez"
+          disabled
+        >
+          <i data-lucide="check"></i>
         </button>
       </div>
       <section id="drawer" hidden>
@@ -86,8 +95,11 @@
             <legend><i data-lucide="sparkles"></i>Comportamento</legend>
             <label class="switch">
               <span>
-                <b>Executar ações automaticamente</b>
-                <small>Desligue para aprovar cada clique e tecla.</small>
+                <b>Automatizar leitura e anotações</b>
+                <small
+                  >Ações do modelo que controlam o Mac sempre pedem
+                  confirmação.</small
+                >
               </span>
               <input id="auto" type="checkbox" role="switch" checked />
             </label>

@@ -1,3 +1,4 @@
+mod approval;
 mod capture;
 mod credentials;
 mod desktop;
@@ -25,7 +26,7 @@ struct Runtime {
     selection: Option<capture::Selection>,
     generation: u64,
     cancel: Option<oneshot::Sender<()>>,
-    approval: Option<oneshot::Sender<()>>,
+    approval: approval::Gate,
     mic: Option<oneshot::Sender<()>>,
     /// What the user said while a task runs; read by the task at its next step.
     inbox: Vec<String>,
@@ -325,9 +326,10 @@ fn stop(app: &AppHandle) {
     let mut state = shared.lock().unwrap();
     state.generation += 1;
     state.cancel.take();
-    state.approval.take();
+    state.approval.clear();
     state.mic.take();
     drop(state);
+    let _ = app.emit_to("overlay", "review-end", ());
     let _ = overlay(app).hide();
     let _ = app.emit_to("main", "stopped", ());
 }
@@ -341,16 +343,39 @@ fn cancel(app: &AppHandle) {
     }
     state.generation += 1;
     state.cancel.take();
-    state.approval.take();
+    state.approval.clear();
     drop(state);
     log("   cancelled by a spoken correction");
+    let _ = app.emit_to("overlay", "review-end", ());
     unmark(app);
+}
+
+#[tauri::command]
+fn review_rendered(window: WebviewWindow, id: u64, fits: bool) {
+    if window.label() == "overlay" {
+        window
+            .state::<Shared>()
+            .lock()
+            .unwrap()
+            .approval
+            .rendered(id, fits);
+    }
+}
+
+#[tauri::command]
+fn decide(window: WebviewWindow, id: u64, allow: bool) -> Result<(), String> {
+    panel(&window)?;
+    window
+        .state::<Shared>()
+        .lock()
+        .unwrap()
+        .approval
+        .resolve(id, allow)
 }
 
 #[tauri::command]
 fn control(window: WebviewWindow, action: String) -> Result<(), String> {
     panel(&window)?;
-    let shared = window.state::<Shared>();
     match action.as_str() {
         "ready" if std::env::args().any(|arg| arg == "--login") => (),
         "ready" | "show" => window.show().map_err(|e| e.to_string())?,
@@ -369,14 +394,6 @@ fn control(window: WebviewWindow, action: String) -> Result<(), String> {
         "expand" => resize(&window, true)?,
         "collapse" => resize(&window, false)?,
         "quit" => window.app_handle().exit(0),
-        "approve" => shared
-            .lock()
-            .unwrap()
-            .approval
-            .take()
-            .ok_or("Nenhuma ação pendente.")?
-            .send(())
-            .map_err(|_| "Ação cancelada.")?,
         _ => return Err("Comando inválido.".into()),
     }
     Ok(())
@@ -1033,31 +1050,57 @@ async fn steps(
                 history.push(VERIFY.into());
                 break;
             }
-            let approve = if !automatic && !terminal {
-                let (tx, rx) = oneshot::channel();
-                let mut state = shared.lock().unwrap();
-                if state.generation != generation {
-                    return Err("Cancelado.".into());
+            let review = if approval::required(&action, automatic) {
+                let identity = capture::front_identity(&target);
+                if !matches!(action, Action::Open { .. })
+                    && (identity.0 != target.pid || identity.2 <= 0)
+                {
+                    return Err("Janela indisponível ou alterada. Repita a instrução.".into());
                 }
-                state.approval = Some(tx);
-                Some(rx)
+                let (id, ready, rx) = {
+                    let mut state = shared.lock().unwrap();
+                    if state.generation != generation {
+                        return Err("Cancelado.".into());
+                    }
+                    state.approval.request()
+                };
+                let description = desktop::description(&action);
+                let message = if matches!(action, Action::Open { .. }) {
+                    description
+                } else {
+                    format!("{} · {description}", identity.1)
+                };
+                prepare_overlay(app)?;
+                let layer = overlay(app);
+                layer
+                    .emit_to("overlay", "review", json!({"id":id, "message":message}))
+                    .map_err(|e| e.to_string())?;
+                layer.show().map_err(|e| e.to_string())?;
+                let fits = tokio::time::timeout(Duration::from_secs(5), ready)
+                    .await
+                    .map_err(|_| "Prévia indisponível. Ação bloqueada.")?
+                    .map_err(|_| "Cancelado.")?;
+                if !fits {
+                    return Err(
+                        "A prévia não cabe na tela. Divida a ação em partes menores.".into(),
+                    );
+                }
+                Some((id, rx, identity))
             } else {
                 None
             };
-            app.emit_to(
-                "main",
-                "step",
-                json!({"step":step,"action":action,"usage":result.usage,"approve":approve.is_some()}),
-            )
-            .map_err(|e| e.to_string())?;
             if action.points() {
                 mark(app, &target, &action)?
             }
+            app.emit_to(
+                "main",
+                "step",
+                json!({"step":step,"action":action,"usage":result.usage,"approvalId":review.as_ref().map(|r|r.0)}),
+            )
+            .map_err(|e| e.to_string())?;
             if let Action::Overlay { text } | Action::Done { text } | Action::Ask { text } = &action
             {
                 desktop::card(&bar, text)?;
-            } else if approve.is_some() {
-                desktop::card(&bar, &desktop::description(&action))?;
             }
             if terminal {
                 log(&format!(
@@ -1077,8 +1120,20 @@ async fn steps(
                 }
                 return Ok(());
             }
-            if let Some(rx) = approve {
-                rx.await.map_err(|_| "Cancelado.")?
+            if let Some((_, rx, identity)) = review {
+                let decision = tokio::time::timeout(Duration::from_secs(60), rx).await;
+                let _ = app.emit_to("overlay", "review-end", ());
+                decision
+                    .map_err(|_| "A confirmação expirou.")?
+                    .map_err(|_| "Cancelado.")?;
+                if shared.lock().unwrap().generation != generation {
+                    return Err("Cancelado.".into());
+                }
+                if !matches!(action, Action::Open { .. })
+                    && capture::front_identity(&target) != identity
+                {
+                    return Err("A janela mudou durante a confirmação. Repita a instrução.".into());
+                }
             } else if action.points() {
                 // Let the agent cursor reach the target before the click lands.
                 tokio::time::sleep(Duration::from_millis(100)).await
@@ -1352,7 +1407,9 @@ async fn run(
         let mut state = shared.lock().unwrap();
         if state.generation == generation {
             state.cancel.take();
-            state.approval.take();
+            state.approval.clear();
+            drop(state);
+            let _ = app.emit_to("overlay", "review-end", ());
         }
     }
     let _ = window.set_ignore_cursor_events(false);
@@ -1508,6 +1565,8 @@ fn main() {
             credentials::save_profile,
             credentials::forget_profile,
             control,
+            decide,
+            review_rendered,
             steer,
             live,
             desktop::heard,

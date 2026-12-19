@@ -35,7 +35,7 @@ pub fn image_size(width: f64, height: f64) -> (u32, u32) {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{aligned, allowed, frame, front, pick, screens, Selection};
+pub use mac::{aligned, allowed, frame, front, front_identity, pick, screens, Selection};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -131,6 +131,11 @@ mod mac {
 
     /// Front-most window owner on the display, without Screen Recording access.
     pub fn front(target: &Target) -> (i32, String) {
+        let (pid, name, _) = front_identity(target);
+        (pid, name)
+    }
+
+    pub fn front_identity(target: &Target) -> (i32, String, i64) {
         use core_foundation::{
             base::{CFType, TCFType},
             dictionary::{CFDictionary, CFDictionaryRef},
@@ -143,7 +148,7 @@ mod mac {
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
             kCGNullWindowID,
         ) else {
-            return (0, String::new());
+            return (0, String::new(), 0);
         };
         for item in list.iter() {
             let info: CFDictionary<CFString, CFType> =
@@ -197,9 +202,13 @@ mod mac {
                 .and_then(|v| v.downcast::<CFString>())
                 .map(|s| s.to_string())
                 .unwrap_or_default();
-            return (pid as i32, name);
+            return (
+                pid as i32,
+                name,
+                number("kCGWindowNumber").unwrap_or_default(),
+            );
         }
-        (0, String::new())
+        (0, String::new(), 0)
     }
 
     pub fn allowed() -> bool {
@@ -302,6 +311,10 @@ pub struct Selection {
 #[cfg(not(target_os = "macos"))]
 pub async fn pick(_: tauri::AppHandle) -> Result<Selection, String> {
     Err("Requer macOS.".into())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn front_identity(_: &Target) -> (i32, String, i64) {
+    (0, String::new(), 0)
 }
 #[cfg(not(target_os = "macos"))]
 pub fn front(_: &Target) -> (i32, String) {
