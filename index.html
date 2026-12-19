@@ -8,7 +8,7 @@
   <body>
     <main>
       <div id="bar">
-        <button id="mic" title="Conversar · ⌘ ⇧ Espaço" aria-label="Conversar">
+        <button id="mic" title="Conversar" aria-label="Conversar">
           <i data-lucide="mic-off"></i><i data-lucide="mic"></i>
         </button>
         <span id="signal" role="status" aria-label="Pausado"></span>
@@ -19,6 +19,9 @@
           aria-label="Permitir ação"
         >
           <i data-lucide="check"></i>
+        </button>
+        <button id="hide" title="Ocultar e parar" aria-label="Ocultar e parar">
+          −
         </button>
         <button id="settings" title="Ajustes" aria-label="Ajustes">
           <i data-lucide="settings"></i>
@@ -35,6 +38,11 @@
         <form id="prefs" autocomplete="off">
           <fieldset class="group">
             <legend><i data-lucide="key-round"></i>Conta</legend>
+            <label class="field">Provedor<select id="provider"></select></label>
+            <label class="field" id="modelField"
+              >Modelo de IA<select id="preset"></select
+            ></label>
+            <small id="providerHint"></small>
             <label class="field"
               >Chave da API
               <span class="secret">
@@ -85,8 +93,39 @@
             </label>
           </fieldset>
 
-          <details class="group">
-            <summary><i data-lucide="plug"></i>Modelos e conexões</summary>
+          <fieldset class="group">
+            <legend><i data-lucide="keyboard"></i>Ilha e atalhos</legend>
+            <label class="switch"
+              ><span
+                ><b>Abrir ao iniciar o Mac</b
+                ><small
+                  >Na barra de menus, com o microfone desligado.</small
+                ></span
+              ><input id="login" type="checkbox" role="switch" disabled
+            /></label>
+            <div class="binding">
+              Mostrar ou ocultar<button
+                type="button"
+                class="soft"
+                id="show"
+              ></button>
+            </div>
+            <div class="binding">
+              Parar<button type="button" class="soft" id="halt"></button>
+            </div>
+            <small id="keyHelp"></small>
+            <div class="pair">
+              <button type="button" class="soft" id="resetKeys">
+                Restaurar atalhos</button
+              ><button type="button" class="soft" id="resetPosition">
+                Centralizar ilha
+              </button>
+            </div>
+          </fieldset>
+          <details class="group" id="connections">
+            <summary>
+              <i data-lucide="plug"></i>Voz e conexões avançadas
+            </summary>
             <label class="field"
               >Modelo de visão<input id="model" value="gpt-6-luna" required
             /></label>
@@ -149,20 +188,6 @@
           <summary><i data-lucide="history"></i>Atividade</summary>
           <ol id="history"></ol>
         </details>
-
-        <section class="group">
-          <h3><i data-lucide="keyboard"></i>Atalhos</h3>
-          <dl class="keys">
-            <dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>Espaço</kbd></dt>
-            <dd>Conversar</dd>
-            <dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd></dt>
-            <dd>Parar</dd>
-            <dt>“parar”</dt>
-            <dd>Parar por voz</dd>
-            <dt>“limpa a tela”</dt>
-            <dd>Apagar desenhos</dd>
-          </dl>
-        </section>
 
         <footer>
           <span>Skyfall 0.1.0 · código aberto</span>

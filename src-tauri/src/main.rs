@@ -2,6 +2,7 @@ mod capture;
 mod credentials;
 mod desktop;
 mod input;
+mod island;
 mod page;
 mod provider;
 #[cfg(target_os = "macos")]
@@ -15,7 +16,7 @@ use serde_json::json;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -351,12 +352,17 @@ fn control(window: WebviewWindow, action: String) -> Result<(), String> {
     panel(&window)?;
     let shared = window.state::<Shared>();
     match action.as_str() {
-        "ready" => window.show().map_err(|e| e.to_string())?,
+        "ready" if std::env::args().any(|arg| arg == "--login") => (),
+        "ready" | "show" => window.show().map_err(|e| e.to_string())?,
         "clear" => {
             erase(window.app_handle(), "");
             overlay(window.app_handle())
                 .hide()
                 .map_err(|e| e.to_string())?
+        }
+        "hide" => {
+            stop(window.app_handle());
+            window.hide().map_err(|e| e.to_string())?
         }
         "stop" => stop(window.app_handle()),
         "cancel" => cancel(window.app_handle()),
@@ -445,16 +451,10 @@ fn resize(window: &WebviewWindow, expanded: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or("Tela indisponível")?;
     let scale = monitor.scale_factor();
-    let screen = monitor.size().to_logical::<f64>(scale);
-    let work = monitor.work_area();
-    let width = if expanded { 420. } else { 172. };
-    let height = if expanded {
-        590_f64.min(screen.height - 72.)
-    } else {
-        46.
-    };
-    let x = (screen.width - width) / 2.;
-    let y = work.position.y as f64 / scale + 6.;
+    let top = monitor.work_area().position.y as f64 / scale + 6.;
+    let anchor = *window.state::<island::Island>().anchor.lock().unwrap();
+    let (x, y, width, height) =
+        island::fit(&capture::screens()?, anchor, expanded, top).ok_or("Tela indisponível")?;
     place_window(window, x, y, width, height)
 }
 
@@ -1381,6 +1381,12 @@ fn request_permissions() {
 fn main() {
     tauri::Builder::default()
         .manage(Shared::default())
+        .manage(island::Island::default())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg("--login")
+                .build(),
+        )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let layer = overlay(app.handle());
@@ -1393,7 +1399,7 @@ fn main() {
             }
             let bar = app.get_webview_window("main").unwrap();
             resize(&bar, false).map_err(std::io::Error::other)?;
-            bar.show()?;
+            island::setup(app.handle())?;
 
             #[cfg(target_os = "macos")]
             if !std::env::args().any(|arg| arg.starts_with("--")) {
@@ -1464,28 +1470,40 @@ fn main() {
                     let _ = desktop::card(&bar, &message);
                 });
             }
-            app.global_shortcut()
-                .on_shortcut("CommandOrControl+Shift+K", |app, _, event| {
-                    if event.state == ShortcutState::Pressed {
-                        stop(app)
-                    }
-                })?;
-            app.global_shortcut().on_shortcut(
-                "CommandOrControl+Shift+Space",
-                |app, _, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let _ = app.emit_to("main", "voice", ());
-                    }
-                },
-            )?;
             Ok(())
         })
         .on_window_event(|w, e| {
+            if w.label() == "main" && matches!(e, tauri::WindowEvent::Moved(_)) {
+                #[cfg(target_os = "macos")]
+                if let Ok(ptr) = w.ns_window() {
+                    // Window events run on the AppKit thread. Save global logical points.
+                    let frame = unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() }.frame();
+                    let height = core_graphics::display::CGDisplay::main()
+                        .bounds()
+                        .size
+                        .height;
+                    let _ = w.emit_to(
+                        "main",
+                        "island-moved",
+                        (frame.origin.x, height - frame.origin.y - frame.size.height),
+                    );
+                }
+            }
+            if w.label() == "main" && matches!(e, tauri::WindowEvent::CloseRequested { .. }) {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                }
+                stop(w.app_handle());
+                let _ = w.hide();
+            }
             if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) {
                 w.app_handle().exit(0)
             }
         })
         .invoke_handler(tauri::generate_handler![
+            island::login_item,
+            island::shortcuts,
+            island::anchor,
             credentials::profile,
             credentials::save_profile,
             credentials::forget_profile,

@@ -635,3 +635,108 @@ footer {
     box-shadow: 0 0 0 3px #ffffff40;
   }
 }
+
+/* Keep the draggable surface separate from the controls. */
+main {
+  background: linear-gradient(160deg, #16191ef7, #050609f7 55%, #0e1117fa);
+  border-color: #ffffff24;
+  box-shadow: inset 0 1px 1px #ffffff10;
+  user-select: none;
+  transition: transform 230ms cubic-bezier(0.2, 1.4, 0.42, 1);
+}
+main:not(:has(#drawer[hidden])) {
+  background: #101114;
+}
+main:has(#drawer[hidden]) #bar {
+  cursor: grab;
+}
+main:has(#drawer[hidden]) #bar:active {
+  cursor: grabbing;
+}
+#hide {
+  font-size: 19px;
+  color: var(--muted);
+}
+#bar #hide {
+  width: 20px;
+}
+#bar:has(#approve:not([hidden])) #hide {
+  display: none;
+}
+#signal {
+  min-width: 0;
+  gap: 2px;
+}
+#signal i {
+  flex-shrink: 1;
+}
+.binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+}
+.binding button {
+  font-weight: 550;
+  min-width: 98px;
+  letter-spacing: 0.3px;
+}
+#keyHelp,
+#providerHint {
+  display: block;
+  color: #a9b2c2;
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+#providerHint {
+  color: #a9caff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  main.arriving {
+    animation: island-open 470ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  main.arriving #bar {
+    animation: island-content 220ms 160ms ease-out both;
+  }
+  main.moving {
+    transform: scale(1, 0.945);
+    transition: transform 105ms ease-out;
+  }
+  @keyframes island-open {
+    0% {
+      clip-path: inset(0 calc(50% - 23px) round 24px);
+      transform: scale(0.45);
+      filter: blur(7px);
+      opacity: 0;
+    }
+    32% {
+      clip-path: inset(0 calc(50% - 23px) round 24px);
+      transform: scale(0.96);
+      filter: blur(1px);
+      opacity: 1;
+    }
+    78% {
+      clip-path: inset(0 0 round 24px);
+      transform: scale(1, 0.96);
+      filter: blur(0);
+    }
+    100% {
+      clip-path: inset(0 0 round 23px);
+      transform: none;
+      filter: none;
+    }
+  }
+  @keyframes island-content {
+    from {
+      opacity: 0;
+      filter: blur(3px);
+    }
+    to {
+      opacity: 1;
+      filter: none;
+    }
+  }
+}

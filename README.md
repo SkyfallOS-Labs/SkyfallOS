@@ -2,11 +2,11 @@
 
 **English** · [Português](README.pt-BR.md)
 
-A voice bar that sits at the top of your main display. Talk to it, and Skyfall opens apps, works on the display you pick, writes notes from dictation, and draws hints on a transparent overlay that lets clicks pass through.
+A movable voice bar for macOS. Talk to it, and Skyfall opens apps, works on the display you pick, writes notes from dictation, and draws hints on a transparent overlay that lets clicks pass through.
 
 **macOS 14+ · Tauri 2 · Rust · TypeScript · MIT**
 
-[Download the macOS preview and read the setup instructions](https://github.com/SkyfallOS-Labs/SkyfallOS/releases/tag/v0.1.0-preview.1)
+[Download the macOS preview and read the setup instructions](https://github.com/SkyfallOS-Labs/SkyfallOS/releases/tag/v0.1.0-preview.2)
 
 ## Features
 
@@ -25,7 +25,11 @@ A voice bar that sits at the top of your main display. Talk to it, and Skyfall o
 
 Open the settings, paste your API key, and choose **Save and listen**. Allow microphone access. The bars in the island follow your voice. Say **"Hi, can you hear me?"** and Skyfall answers on screen. That greeting doesn't need a screenshot.
 
-Wait for the bars to go still before your next sentence. Say **"stop"** or press **⌘ ⇧ K** to interrupt. Click the island or press **⌘ ⇧ Space** to resume.
+Wait for the bars to go still before your next sentence. Say **"stop"** or press **⌘ ⇧ K** to interrupt. Click the microphone to resume. Click the star in the menu bar or press **⌘ ⇧ Space** to show or hide the island. Hiding it also stops listening and cancels the current task. Right-click the star to quit.
+
+Drag the waveform to move the collapsed island. Under **Ajustes → Ilha e atalhos**, reset the position, change either shortcut or turn off launch at login. The release build in Applications enables login startup on first use. It starts hidden with the microphone off. Shortcut and login changes apply immediately.
+
+Under **Provedor**, choose GPT, Claude, Gemini or **Outro** for a custom connection. Then choose **Modelo de IA**, including GPT-6 Luna, Codex or Claude Opus. Codex uses the OpenAI Responses API. Claude and Gemini use their Chat Completions compatibility endpoints. Each needs API access to the selected model. Voice transcription defaults to OpenAI even when using Claude or Gemini. Check the separate voice key and endpoint under **Voz e conexões avançadas**.
 
 | You say | What happens |
 | --- | --- |
@@ -87,7 +91,7 @@ Without Screen Recording, the agent still works without seeing the display: it o
 
 ### Displays
 
-The bar uses Liquid Glass where supported and the HUD material on older systems. Under **Display for vision and answers**, choose one screen at a time; the bar stays on the main display. The bar and overlay can join macOS full-screen Spaces. The agent stops a task if the selected display moves or is disconnected. If the same app has windows on multiple displays, click the intended window first. Skyfall blocks keyboard input when Accessibility reports the focused window on another display. Exclusive full-screen games and protected video may restrict overlay visibility or capture. Skyfall queues up to four pending audio clips and eight transcribed commands. Stopping cancels pending requests and clears the queue.
+Under **Display for vision and answers**, choose one screen at a time. Moving the island leaves this selection unchanged. The bar and overlay can join macOS full-screen Spaces. The agent stops a task if the selected display moves or is disconnected. If the same app has windows on multiple displays, click the intended window first. Skyfall blocks keyboard input when Accessibility reports the focused window on another display. Exclusive full-screen games and protected video may restrict overlay visibility or capture. Skyfall queues up to four pending audio clips and eight transcribed commands. Stopping cancels pending requests and clears the queue.
 
 ## Development
 

@@ -529,10 +529,10 @@ pub async fn live(
         body["reasoning_effort"] = json!("none");
         body["prompt_cache_key"] = json!("skyfall-live");
     }
-    let bytes = match send(request(config, url.clone())?.json(&body)).await {
+    let bytes = match model_request(config, url.clone(), &body).await {
         Err(error) if error.contains("HTTP 400") && body.get("reasoning_effort").is_some() => {
             body.as_object_mut().unwrap().remove("reasoning_effort");
-            send(request(config, url)?.json(&body)).await?
+            model_request(config, url, &body).await?
         }
         result => result?,
     };
@@ -684,6 +684,63 @@ async fn send(request: RequestBuilder) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// Codex uses Responses. Keep the same validation and accounting as the
+// Chat Completions providers, including for live drawings.
+fn responses_body(body: &Value) -> Value {
+    let content: Vec<_> = body["messages"][1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| {
+            if part["type"] == "image_url" {
+                json!({"type":"input_image","image_url":part["image_url"]["url"]})
+            } else {
+                json!({"type":"input_text","text":part["text"]})
+            }
+        })
+        .collect();
+    let mut format = body["response_format"]["json_schema"].clone();
+    format["type"] = json!("json_schema");
+    json!({"model":body["model"],"instructions":body["messages"][0]["content"],
+        "input":[{"role":"user","content":content}],"text":{"format":format},
+        "store":false,"reasoning":{"effort":"low"}})
+}
+fn responses_envelope(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let reply: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    if reply["status"] != "completed" {
+        return Err(INVALID.into());
+    }
+    let content = reply["output"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .find(|part| part["type"] == "output_text")
+        .and_then(|part| part["text"].as_str())
+        .ok_or(INVALID)?;
+    let usage = &reply["usage"];
+    Ok(
+        json!({"choices":[{"message":{"content":content},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":usage["input_tokens"],"completion_tokens":usage["output_tokens"],
+        "total_tokens":usage["total_tokens"],"prompt_tokens_details":usage["input_tokens_details"],
+        "completion_tokens_details":usage["output_tokens_details"]}})
+        .to_string()
+        .into_bytes(),
+    )
+}
+async fn model_request(config: &Config, url: Url, body: &Value) -> Result<Vec<u8>, String> {
+    if url.host_str() == Some("api.openai.com") && url.path() == "/v1/responses" {
+        let bytes = send(request(config, url)?.json(&responses_body(body))).await?;
+        return responses_envelope(&bytes);
+    }
+    let mut payload = body.clone();
+    if url.host_str() == Some("api.anthropic.com") {
+        payload["max_tokens"] = json!(4096);
+    }
+    send(request(config, url)?.json(&payload)).await
+}
+
 pub async fn analyze(
     config: &Config,
     screen: &Screen<'_>,
@@ -704,7 +761,7 @@ pub async fn analyze(
     );
     // One automatic retry for a malformed answer, instead of asking the user to repeat.
     let mut body = body;
-    let bytes = match send(request(config, url.clone())?.json(&body)).await {
+    let bytes = match model_request(config, url.clone(), &body).await {
         // Models without reasoning reject the effort setting, and some reject
         // regex patterns in the schema; retry without both (keys are still
         // checked locally by `chord`).
@@ -725,7 +782,7 @@ pub async fn analyze(
                 }
             }
             strip(&mut body["response_format"]);
-            send(request(config, url.clone())?.json(&body)).await?
+            model_request(config, url.clone(), &body).await?
         }
         result => result?,
     };
@@ -736,7 +793,7 @@ pub async fn analyze(
                 "invalid model answer, retrying: {}",
                 clip(&reason)
             ));
-            let bytes = send(request(config, url)?.json(&body)).await?;
+            let bytes = model_request(config, url, &body).await?;
             inspect(&bytes).map_err(|reason| {
                 crate::log(&format!("invalid model answer again: {}", clip(&reason)));
                 INVALID.to_string()
@@ -868,6 +925,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn codex_maps_images_and_validates_completed_actions() {
+        let screen = Screen {
+            jpeg: Some(&[1, 2, 3]),
+            front: "Safari",
+            window: "",
+            drawings: &[],
+        };
+        let request = responses_body(&payload("gpt-5.3-codex", &screen, "ajuda", &[], true));
+        assert_eq!(
+            request["input"][0]["content"][1]["image_url"],
+            "data:image/jpeg;base64,AQID"
+        );
+        assert_eq!(request["text"]["format"]["type"], "json_schema");
+        let mut reply = json!({"status":"completed","output":[{"type":"reasoning"},{"type":"message","content":[{"type":"output_text","text":r#"{"actions":[{"kind":"done","text":"ok"}]}"#}]}],"usage":{"total_tokens":42}});
+        assert_eq!(
+            inspect(&responses_envelope(reply.to_string().as_bytes()).unwrap())
+                .unwrap()
+                .usage,
+            Some(42)
+        );
+        reply["status"] = json!("incomplete");
+        assert!(responses_envelope(reply.to_string().as_bytes()).is_err());
+    }
     #[test]
     fn multimodal_payload() {
         let screen = Screen {

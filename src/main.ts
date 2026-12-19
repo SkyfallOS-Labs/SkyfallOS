@@ -1,3 +1,5 @@
+import { island, stopHint } from "./island";
+import { models, modelsFor, findPreset } from "./preferences";
 import "./style.css";
 import { contextFor, type Turn } from "./context";
 import { captionPosition } from "./placement";
@@ -257,7 +259,6 @@ if (location.search === "?overlay") {
     };
   }
   panel();
-  void control("ready");
 }
 function panel() {
   let version = 0;
@@ -298,12 +299,12 @@ function panel() {
     }[next];
     signal.setAttribute("aria-label", label);
     signal.title = label;
-    el("mic").title =
-      next === "idle" ? "Conversar · ⌘ ⇧ Espaço" : "Parar · ⌘ ⇧ K";
+    el("mic").title = next === "idle" ? "Conversar" : "Parar · " + stopHint();
     if (next === "idle") el("approve").hidden = true;
     bars.forEach((bar) => (bar.style.height = ""));
   }
   function drawer(open = false) {
+    document.querySelector("main")?.classList.remove("arriving", "moving");
     el("drawer").hidden = !open;
     void control(open ? "expand" : "collapse").catch(status);
   }
@@ -319,6 +320,63 @@ function panel() {
     if (el("drawer").hidden) void reply(message).catch(status);
   }
   el("quit").onclick = () => control("quit");
+  void island(status).catch((error) => {
+    status(error);
+    void control("ready");
+  });
+  el("hide").onclick = () => control("hide");
+  const preset = el("preset") as HTMLSelectElement;
+  const provider = el("provider") as HTMLSelectElement;
+  provider.replaceChildren(
+    ...Array.from(
+      new Set(models.map((m) => m.provider)),
+      (name) => new Option(name, name),
+    ),
+    new Option("Outro", "custom"),
+  );
+  function selectProvider(value: string) {
+    provider.value = value;
+    el("modelField").hidden = value === "custom";
+    preset.replaceChildren(
+      ...modelsFor(value).map((m) => new Option(m.name, m.model)),
+    );
+  }
+  provider.onchange = () => {
+    selectProvider(provider.value);
+    applyPreset();
+  };
+  function modelHint() {
+    const remote = models.find((m) => m.model === preset.value);
+    const other = remote && !remote.url.startsWith("https://api.openai.com/");
+    el("providerHint").textContent = other
+      ? "A voz usa outra conexão. Confira a chave de transcrição em Voz e conexões avançadas."
+      : remote
+        ? "Visão e voz podem usar a mesma chave OpenAI."
+        : "Configure os modelos e endpoints em Voz e conexões avançadas.";
+  }
+  preset.onchange = applyPreset;
+  function applyPreset() {
+    const next = models.find((m) => m.model === preset.value);
+    if (next) {
+      let origin = "";
+      try {
+        origin = new URL(field("url").value).origin;
+      } catch {
+        /* incomplete custom URL */
+      }
+      if (new URL(next.url).origin !== origin) {
+        field("key").value = "";
+        field("key").placeholder = "Informe a chave do provedor";
+        el("keyState").textContent =
+          "A chave anterior não será enviada a este provedor.";
+      }
+      field("url").value = next.url;
+      field("model").value = next.model;
+    }
+    (el("connections") as HTMLDetailsElement).open =
+      !next || !next.url.startsWith("https://api.openai.com/");
+    modelHint();
+  }
   const display = el("display") as HTMLSelectElement;
   type Profile = {
     url: string;
@@ -349,12 +407,19 @@ function panel() {
       for (const id of ["url", "model", "speechUrl", "speechModel"] as const)
         field(id).value = profile[id];
     }
+    const selected = findPreset(field("model").value, field("url").value);
+    selectProvider(selected?.provider ?? "custom");
+    if (selected) preset.value = selected.model;
+    else (el("connections") as HTMLDetailsElement).open = true;
+    modelHint();
   }
   const ready = restore().catch(status);
   el("forget").onclick = async () => {
     try {
       await invoke("forget_profile");
+      const login = field("login").checked;
       (el("prefs") as HTMLFormElement).reset();
+      field("login").checked = login;
       await restore();
       status("Chaves removidas.");
     } catch (e) {
@@ -440,6 +505,11 @@ function panel() {
   ]) {
     field(name).oninput = () => (field(key).value = "");
   }
+  for (const id of ["url", "model"])
+    field(id).addEventListener("input", () => {
+      selectProvider("custom");
+      modelHint();
+    });
   function config(speech = false) {
     const endpoint = field(speech ? "speechUrl" : "url").value.trim();
     const model = field(speech ? "speechModel" : "model").value.trim();
@@ -689,7 +759,7 @@ function panel() {
     }
   }
   el("mic").onclick = voice;
-  void listen("voice", () => void voice());
+
   void listen<boolean>("transcribing", ({ payload }) => {
     if (!continuous) return;
     transcribing = payload;
@@ -711,7 +781,7 @@ function panel() {
     continuous = false;
     note = null;
     change("idle");
-    status("Conversa pausada · ⌘ ⇧ Espaço para retomar");
+    status("Conversa pausada · clique no microfone para retomar");
   });
   void listen<number>("level", (e) => {
     if (!continuous) return;

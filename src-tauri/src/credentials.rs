@@ -30,22 +30,36 @@ fn load() -> Result<Option<Profile>, String> {
     Err(ERROR.into())
 }
 
-/// Earlier defaults replaced by cheaper or still-supported models. Only exact
-/// matches move, so a model the user picked on purpose stays as is.
-const UPGRADES: &[(&str, &str)] = &[
-    ("gpt-6.1-terra", "gpt-6-luna"),
-    ("whisper-1", "gpt-transcribe"),
-];
-
 impl Profile {
     fn upgraded(mut self) -> Self {
-        for config in [&mut self.vision, &mut self.speech] {
-            if let Some((_, new)) = UPGRADES.iter().find(|(old, _)| *old == config.model.trim()) {
-                config.model = (*new).into();
-            }
+        if self.speech.model.trim() == "whisper-1" {
+            self.speech.model = "gpt-transcribe".into();
         }
         self
     }
+    fn reuse_keys(&mut self, old: Self) {
+        // Codex and Luna share the OpenAI origin. Keep the original
+        // transcription key when vision moves to a different origin.
+        let origin = |endpoint: &str| reqwest::Url::parse(endpoint).ok().map(|url| url.origin());
+        let previous = origin(&old.vision.endpoint);
+        let current = origin(&self.vision.endpoint);
+        let same_openai = previous == current && current == origin("https://api.openai.com");
+        if self.speech.key.is_empty() && self.speech.endpoint == old.speech.endpoint {
+            self.speech.key = if current != previous {
+                old.resolve(true)
+                    .map(|config| config.key)
+                    .unwrap_or_default()
+            } else {
+                old.speech.key
+            };
+        }
+        if self.vision.key.is_empty()
+            && (self.vision.endpoint == old.vision.endpoint || same_openai)
+        {
+            self.vision.key = old.vision.key;
+        }
+    }
+
     fn resolve(&self, speech: bool) -> Result<Config, String> {
         let mut config = if speech {
             self.speech.clone()
@@ -98,14 +112,7 @@ pub async fn save_profile(window: WebviewWindow, mut settings: Profile) -> Resul
     panel(&window)?;
     crate::blocking(move || {
         if let Some(old) = load()? {
-            for (new, previous) in [
-                (&mut settings.vision, old.vision),
-                (&mut settings.speech, old.speech),
-            ] {
-                if new.key.is_empty() && new.endpoint == previous.endpoint {
-                    new.key = previous.key;
-                }
-            }
+            settings.reuse_keys(old);
         }
         settings.resolve(false)?;
         settings.resolve(true)?;
@@ -153,6 +160,32 @@ mod tests {
         assert!(profile.resolve(true).is_err());
     }
     #[test]
+    fn switching_provider_keeps_voice_separate() {
+        let profile = || Profile {
+            vision: Config {
+                endpoint: "https://api.openai.com/v1/chat/completions".into(),
+                model: "gpt-6-luna".into(),
+                key: "fixture".into(),
+            },
+            speech: Config {
+                endpoint: "https://api.openai.com/v1/audio/transcriptions".into(),
+                model: "gpt-transcribe".into(),
+                key: String::new(),
+            },
+        };
+        let mut next = profile();
+        next.vision.key.clear();
+        next.vision.endpoint = "https://api.anthropic.com/v1/chat/completions".into();
+        next.reuse_keys(profile());
+        assert!(next.vision.key.is_empty());
+        assert_eq!(next.speech.key, "fixture");
+        let mut codex = profile();
+        codex.vision.key.clear();
+        codex.vision.endpoint = "https://api.openai.com/v1/responses".into();
+        codex.reuse_keys(profile());
+        assert_eq!(codex.vision.key, "fixture");
+    }
+    #[test]
     fn old_defaults_upgrade_but_custom_models_stay() {
         let config = |model: &str| Config {
             endpoint: "https://example.com/v1".into(),
@@ -164,7 +197,7 @@ mod tests {
             speech: config("whisper-1"),
         }
         .upgraded();
-        assert_eq!(profile.vision.model, "gpt-6-luna");
+        assert_eq!(profile.vision.model, "gpt-6.1-terra");
         assert_eq!(profile.speech.model, "gpt-transcribe");
         let custom = Profile {
             vision: config("my-local-vision"),

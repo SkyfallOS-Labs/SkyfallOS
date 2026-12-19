@@ -21,14 +21,7 @@
         "decorations": false,
         "shadow": false,
         "alwaysOnTop": true,
-        "visible": true,
-        "windowEffects": {
-          "effects": [
-            "liquidGlassRegular",
-            "hudWindow"
-          ],
-          "radius": 28
-        },
+        "visible": false,
         "visibleOnAllWorkspaces": true
       },
       {
@@ -55,6 +48,7 @@
       "app"
     ],
     "icon": [
+      "icons/Skyfall.icns",
       "icons/icon.png"
     ],
     "macOS": {
