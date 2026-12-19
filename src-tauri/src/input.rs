@@ -1,10 +1,10 @@
 use crate::{capture::Target, provider::Action};
 
 #[cfg(target_os = "macos")]
-pub use mac::{bring, copy_all, execute, focus, window};
+pub use mac::{bring, execute, focus, read_document, window};
 
 #[cfg(not(target_os = "macos"))]
-pub fn window(_: i32) -> Option<String> {
+pub fn window(_: &Target) -> Option<String> {
     None
 }
 
@@ -34,7 +34,9 @@ fn file_path(url: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&bytes).trim_end_matches('/').to_string()
+    String::from_utf8_lossy(&bytes)
+        .trim_end_matches('/')
+        .to_string()
 }
 
 #[cfg(test)]
@@ -48,7 +50,7 @@ fn document_urls_become_paths() {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn copy_all(_: &Target, _: impl Fn() -> bool) -> Result<String, String> {
+pub fn read_document(_: &Target, _: impl Fn() -> bool) -> Result<String, String> {
     Err("Requer macOS.".into())
 }
 
@@ -216,10 +218,27 @@ mod mac {
             .ok()
     }
 
+    // Process identity alone is ambiguous when two app windows are open.
+    // Some canvas apps expose no AX geometry; retain the existing PID check there.
+    fn on_display(window: &Element, target: &Target) -> bool {
+        let Some(at): Option<CGPoint> = geometry(window, kAXPositionAttribute, kAXValueTypeCGPoint)
+        else {
+            return true;
+        };
+        let Some(size): Option<core_graphics::geometry::CGSize> =
+            geometry(window, kAXSizeAttribute, kAXValueTypeCGSize)
+        else {
+            return true;
+        };
+        size.width <= 0.
+            || size.height <= 0.
+            || target.contains_window(at.x, at.y, size.width, size.height)
+    }
+
     /// Title and file of the front window of `pid`, so the model knows which
     /// document it edits and where it lives on disk (to run it, for example).
-    pub fn window(pid: i32) -> Option<String> {
-        let window = front_window(pid)?;
+    pub fn window(target: &Target) -> Option<String> {
+        let window = front_window(target.pid).filter(|w| on_display(w, target))?;
         let title = window.text(kAXTitleAttribute).unwrap_or_default();
         let file = window
             .text(kAXDocumentAttribute)
@@ -254,8 +273,11 @@ mod mac {
             }
             let value = CFType::wrap_under_create_rule(raw.cast());
             let name = CFString::new(name);
-            AXUIElementSetAttributeValue(window.raw(), name.as_concrete_TypeRef(), value.as_CFTypeRef())
-                == 0
+            AXUIElementSetAttributeValue(
+                window.raw(),
+                name.as_concrete_TypeRef(),
+                value.as_CFTypeRef(),
+            ) == 0
         }
     }
 
@@ -270,7 +292,10 @@ mod mac {
         if pid == std::process::id() as i32 {
             return None;
         }
-        let name = front.localizedName().map(|n| n.to_string()).unwrap_or_default();
+        let name = front
+            .localizedName()
+            .map(|n| n.to_string())
+            .unwrap_or_default();
         let Some(window) = front_window(pid) else {
             return Some(format!("{name}: no window"));
         };
@@ -282,7 +307,11 @@ mod mac {
             let no = CFBoolean::false_value();
             let attribute = CFString::new(kAXMinimizedAttribute);
             unsafe {
-                AXUIElementSetAttributeValue(window.raw(), attribute.as_concrete_TypeRef(), no.as_CFTypeRef());
+                AXUIElementSetAttributeValue(
+                    window.raw(),
+                    attribute.as_concrete_TypeRef(),
+                    no.as_CFTypeRef(),
+                );
             }
         }
         let at: CGPoint = geometry(&window, kAXPositionAttribute, kAXValueTypeCGPoint)?;
@@ -292,6 +321,13 @@ mod mac {
             && at.y < target.y + target.height;
         let mut done = if minimized { "restored" } else { "" }.to_string();
         if !inside {
+            if window
+                .value("AXFullScreen")
+                .and_then(|v| v.downcast::<CFBoolean>())
+                .is_some_and(bool::from)
+            {
+                return Some(format!("{name}: full screen on another display"));
+            }
             let size: CGSize = geometry(&window, kAXSizeAttribute, kAXValueTypeCGSize)?;
             let fit = CGSize::new(
                 size.width.min(target.width - 80.),
@@ -304,7 +340,14 @@ mod mac {
         }
         let raise = CFString::new(kAXRaiseAction);
         unsafe { AXUIElementPerformAction(window.raw(), raise.as_concrete_TypeRef()) };
-        Some(format!("{name}: {}", if done.is_empty() { "already here" } else { done.trim() }))
+        Some(format!(
+            "{name}: {}",
+            if done.is_empty() {
+                "already here"
+            } else {
+                done.trim()
+            }
+        ))
     }
 
     fn position(target: &Target, x: f64, y: f64) -> Result<CGPoint, String> {
@@ -363,16 +406,53 @@ mod mac {
             "f12" => KeyCode::F12,
             other => {
                 const ANSI: &[(char, u16)] = &[
-                    ('a', 0x00), ('s', 0x01), ('d', 0x02), ('f', 0x03), ('h', 0x04),
-                    ('g', 0x05), ('z', 0x06), ('x', 0x07), ('c', 0x08), ('v', 0x09),
-                    ('b', 0x0B), ('q', 0x0C), ('w', 0x0D), ('e', 0x0E), ('r', 0x0F),
-                    ('y', 0x10), ('t', 0x11), ('1', 0x12), ('2', 0x13), ('3', 0x14),
-                    ('4', 0x15), ('6', 0x16), ('5', 0x17), ('=', 0x18), ('9', 0x19),
-                    ('7', 0x1A), ('-', 0x1B), ('8', 0x1C), ('0', 0x1D), (']', 0x1E),
-                    ('o', 0x1F), ('u', 0x20), ('[', 0x21), ('i', 0x22), ('p', 0x23),
-                    ('l', 0x25), ('j', 0x26), ('\'', 0x27), ('k', 0x28), (';', 0x29),
-                    ('\\', 0x2A), (',', 0x2B), ('/', 0x2C), ('n', 0x2D), ('m', 0x2E),
-                    ('.', 0x2F), ('`', 0x32),
+                    ('a', 0x00),
+                    ('s', 0x01),
+                    ('d', 0x02),
+                    ('f', 0x03),
+                    ('h', 0x04),
+                    ('g', 0x05),
+                    ('z', 0x06),
+                    ('x', 0x07),
+                    ('c', 0x08),
+                    ('v', 0x09),
+                    ('b', 0x0B),
+                    ('q', 0x0C),
+                    ('w', 0x0D),
+                    ('e', 0x0E),
+                    ('r', 0x0F),
+                    ('y', 0x10),
+                    ('t', 0x11),
+                    ('1', 0x12),
+                    ('2', 0x13),
+                    ('3', 0x14),
+                    ('4', 0x15),
+                    ('6', 0x16),
+                    ('5', 0x17),
+                    ('=', 0x18),
+                    ('9', 0x19),
+                    ('7', 0x1A),
+                    ('-', 0x1B),
+                    ('8', 0x1C),
+                    ('0', 0x1D),
+                    (']', 0x1E),
+                    ('o', 0x1F),
+                    ('u', 0x20),
+                    ('[', 0x21),
+                    ('i', 0x22),
+                    ('p', 0x23),
+                    ('l', 0x25),
+                    ('j', 0x26),
+                    ('\'', 0x27),
+                    ('k', 0x28),
+                    (';', 0x29),
+                    ('\\', 0x2A),
+                    (',', 0x2B),
+                    ('/', 0x2C),
+                    ('n', 0x2D),
+                    ('m', 0x2E),
+                    ('.', 0x2F),
+                    ('`', 0x32),
                 ];
                 let c = other.chars().next().ok_or(DENIED)?;
                 ANSI.iter()
@@ -407,6 +487,7 @@ mod mac {
             .env("LANG", "en_US.UTF-8")
             .output()
             .ok()
+            .filter(|o| o.status.success())
             .map(|o| o.stdout)
     }
 
@@ -422,41 +503,84 @@ mod mac {
             .ok_or("Falha ao usar a área de transferência.")?
             .write_all(data)
             .map_err(|_| "Falha ao usar a área de transferência.")?;
-        child
-            .wait()
-            .map_err(|_| "Falha ao usar a área de transferência.")?;
+        if !child.wait().is_ok_and(|status| status.success()) {
+            return Err("Falha ao usar a área de transferência.".into());
+        }
         Ok(())
     }
 
-    /// Reads all text of the front app through the clipboard (⌘A, ⌘C), then
-    /// restores the clipboard and collapses the selection so a later `type`
-    /// cannot overwrite the whole document.
-    pub fn copy_all(target: &Target, active: impl Fn() -> bool) -> Result<String, String> {
-        let previous = clipboard();
-        let _ = set_clipboard(b"");
-        for key in ["cmd+a", "cmd+c"] {
-            execute(target, &Action::Key { key: key.into() }, &active)?;
-            thread::sleep(Duration::from_millis(120));
+    /// Walk only the focused document, never switch tabs or change selection.
+    pub fn read_document(target: &Target, active: impl Fn() -> bool) -> Result<String, String> {
+        use core_foundation::array::CFArray;
+        let Some(window) = front_window(target.pid).filter(|w| on_display(w, target)) else {
+            return Ok(String::new());
+        };
+        let app = unsafe { Element::owned(AXUIElementCreateApplication(target.pid)) }?;
+        let mut root = window;
+        if let Ok(mut node) = app.attribute(kAXFocusedUIElementAttribute) {
+            for _ in 0..32 {
+                match node.text(kAXRoleAttribute).as_deref() {
+                    Some("AXWebArea" | "AXTextArea") => {
+                        root = node;
+                        break;
+                    }
+                    Some("AXWindow") => break,
+                    _ => {}
+                }
+                let Ok(parent) = node.attribute(kAXParentAttribute) else {
+                    break;
+                };
+                node = parent;
+            }
         }
-        let mut text = Vec::new();
-        for _ in 0..10 {
-            text = clipboard().unwrap_or_default();
-            if !text.is_empty() {
+        let start = std::time::Instant::now();
+        let mut stack = vec![root];
+        let mut output = String::new();
+        let mut visited = 0;
+        while let Some(node) = stack.pop() {
+            if !active() {
+                return Err("Cancelado.".into());
+            }
+            if visited >= 3000
+                || output.len() >= 500_000
+                || start.elapsed() > Duration::from_millis(1500)
+            {
+                output.push_str("\n[Leitura parcial: limite local]");
                 break;
             }
-            thread::sleep(Duration::from_millis(80));
+            visited += 1;
+            unsafe { AXUIElementSetMessagingTimeout(node.raw(), 0.15) };
+            let role = node.text(kAXRoleAttribute).unwrap_or_default();
+            let value = match role.as_str() {
+                "AXStaticText" | "AXTextArea" | "AXHeading" => node.text(kAXValueAttribute),
+                "AXImage" => node
+                    .text(kAXDescriptionAttribute)
+                    .map(|s| format!("[Imagem: {s}]")),
+                "AXTextField" | "AXSecureTextField" | "AXToolbar" | "AXMenuBar" => continue,
+                _ => None,
+            };
+            if let Some(text) = value.filter(|s| !s.trim().is_empty()) {
+                output.extend(text.trim().chars().take(500_000 - output.len()));
+                output.push('\n');
+                continue;
+            }
+            let Some(children) = node
+                .value(kAXChildrenAttribute)
+                .and_then(|v| v.downcast::<CFArray>())
+            else {
+                continue;
+            };
+            let count = (children.len() as usize).min(3000usize.saturating_sub(stack.len()));
+            for i in (0..count).rev() {
+                if let Some(child) = children.get(i as _) {
+                    let value = unsafe { CFType::wrap_under_get_rule(*child) };
+                    if value.type_of() == unsafe { AXUIElementGetTypeID() } {
+                        stack.push(Element(value));
+                    }
+                }
+            }
         }
-        let _ = execute(
-            target,
-            &Action::Key {
-                key: "right".into(),
-            },
-            &active,
-        );
-        if let Some(previous) = previous {
-            let _ = set_clipboard(&previous);
-        }
-        Ok(String::from_utf8_lossy(&text).into_owned())
+        Ok(output)
     }
 
     /// Multi-line text is pasted so editors keep its exact indentation.
@@ -486,9 +610,9 @@ mod mac {
             }
         };
         let point = match action {
-            Action::Click { x, y } | Action::MultiClick { x, y, .. } => {
-                Some(position(target, *x, *y)?)
-            }
+            Action::Click { x, y }
+            | Action::Drag { x, y, .. }
+            | Action::MultiClick { x, y, .. } => Some(position(target, *x, *y)?),
             Action::Scroll { .. } => Some(position(target, 0.5, 0.5)?),
             Action::Key { .. } | Action::Type { .. } => None,
             _ => return Err("Esta ação não gera eventos de entrada.".into()),
@@ -533,9 +657,40 @@ mod mac {
         if point.is_none() && !system.focused(target) {
             return Err(FOCUS.into());
         }
+        if point.is_none() && front_window(target.pid).is_some_and(|w| !on_display(&w, target)) {
+            return Err("A janela ativa está em outro monitor. Clique na janela desejada e tente novamente.".into());
+        }
         if let Some(point) = point {
             check_active()?;
-            if let Action::Scroll { delta } = action {
+            if let Action::Drag { to_x, to_y, .. } = action {
+                let end = position(target, *to_x, *to_y)?;
+                let mouse = |kind, at| {
+                    CGEvent::new_mouse_event(source()?, kind, at, CGMouseButton::Left)
+                        .map_err(|_| EVENT.to_string())
+                };
+                // Prepare the release before pressing. Even cancellation or a
+                // failed intermediate event must not leave the button down.
+                let release = mouse(CGEventType::LeftMouseUp, point)?;
+                let mut at = point;
+                mouse(CGEventType::LeftMouseDown, point)?.post(CGEventTapLocation::HID);
+                let result = (|| -> Result<(), String> {
+                    for i in 1..=18 {
+                        thread::sleep(Duration::from_millis(12));
+                        check_active()?;
+                        let t = i as f64 / 18.;
+                        let next = CGPoint::new(
+                            point.x + (end.x - point.x) * t,
+                            point.y + (end.y - point.y) * t,
+                        );
+                        mouse(CGEventType::LeftMouseDragged, next)?.post(CGEventTapLocation::HID);
+                        at = next;
+                    }
+                    Ok(())
+                })();
+                release.set_location(at);
+                release.post(CGEventTapLocation::HID);
+                result?;
+            } else if let Action::Scroll { delta } = action {
                 let event =
                     CGEvent::new_scroll_event(source()?, 1, 1, *delta, 0, 0).map_err(|_| EVENT)?;
                 event.set_location(point);
@@ -632,7 +787,10 @@ mod mac {
             assert!(chord("ctrl+cmd+q").is_err());
             assert_eq!(chord("cmd+shift+p").unwrap().0, 0x23);
             assert_eq!(chord("ctrl+`").unwrap().0, 0x32);
-            assert!(chord("ctrl+j").unwrap().1.contains(CGEventFlags::CGEventFlagControl));
+            assert!(chord("ctrl+j")
+                .unwrap()
+                .1
+                .contains(CGEventFlags::CGEventFlagControl));
             assert_eq!(chord("cmd+shift+s").unwrap().0, KeyCode::ANSI_S);
             assert!(chord("cmd+cmd+a").is_err());
             assert!(chord("hyper+a").is_err());

@@ -11,6 +11,22 @@ pub struct Target {
 }
 
 #[cfg(any(target_os = "macos", test))]
+impl Target {
+    /// Quartz and Accessibility report global points. A spanning window can
+    /// fill the selected display while its center lies on the next one.
+    pub fn contains_window(&self, x: f64, y: f64, w: f64, h: f64) -> bool {
+        let overlap_x = (x + w).min(self.x + self.width) - x.max(self.x);
+        let overlap_y = (y + h).min(self.y + self.height) - y.max(self.y);
+        if overlap_x <= 0. || overlap_y <= 0. {
+            return false;
+        }
+        ((self.x..self.x + self.width).contains(&(x + w / 2.))
+            && (self.y..self.y + self.height).contains(&(y + h / 2.)))
+            || overlap_x * overlap_y >= self.width * self.height * 0.8
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
 pub fn image_size(width: f64, height: f64) -> (u32, u32) {
     // ~1.2k image tokens for a 16:9 screen; still legible for code and web text.
     let scale = (1366.0 / width.max(height)).min(1.0);
@@ -19,12 +35,12 @@ pub fn image_size(width: f64, height: f64) -> (u32, u32) {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{aligned, allowed, front, grab, pick, screens, Selection};
+pub use mac::{aligned, allowed, frame, front, pick, screens, Selection};
 
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{image_size, Target};
-    use jpeg_encoder::{ColorType, Encoder};
+    use crate::vision::Frame;
     use screencapturekit::{
         prelude::*,
         screenshot_manager::{CGImageExt, SCScreenshotManager},
@@ -70,14 +86,27 @@ mod mac {
     pub async fn pick(app: tauri::AppHandle) -> Result<Selection, String> {
         use screencapturekit::content_sharing_picker::*;
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
         app.run_on_main_thread(move || {
+            use tauri::Manager;
+            let ids: Vec<_> = handle
+                .webview_windows()
+                .values()
+                .filter_map(|w| {
+                    let ptr = w.ns_window().ok()?;
+                    // Tauri owns each window while we read its number on the main thread.
+                    let native = unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() };
+                    u32::try_from(native.windowNumber()).ok()
+                })
+                .collect();
             let Ok(mut config) = SCContentSharingPickerConfiguration::new() else {
                 let _ = tx.send(Err("Seletor indisponível.".into()));
                 return;
             };
             config.set_allowed_picker_modes(&[SCContentSharingPickerMode::SingleDisplay]);
             config.set_allows_changing_selected_content(false);
-            let _ = config.set_excluded_bundle_ids(&["dev.skyfall.desktop"]);
+            config.set_excluded_window_ids(&ids);
+            let _ = config.set_excluded_bundle_ids(&[&handle.config().identifier]);
             SCContentSharingPicker::show(&config, move |outcome| {
                 let selected = match outcome {
                     SCPickerOutcome::Picked(result) => result
@@ -128,9 +157,9 @@ mod mac {
                     .and_then(|v| v.downcast::<CFNumber>())
                     .and_then(|n| n.to_i64())
             };
-            if number("kCGWindowLayer") != Some(0) {
+            let Some(layer) = number("kCGWindowLayer").filter(|layer| *layer >= 0) else {
                 continue;
-            }
+            };
             let Some(pid) = number("kCGWindowOwnerPID").filter(|pid| *pid != own) else {
                 continue;
             };
@@ -143,10 +172,24 @@ mod mac {
             if rect.size.width < 40. || rect.size.height < 40. {
                 continue;
             }
-            let x = rect.origin.x + rect.size.width / 2.;
-            let y = rect.origin.y + rect.size.height / 2.;
-            if !(target.x..target.x + target.width).contains(&x)
-                || !(target.y..target.y + target.height).contains(&y)
+            if !target.contains_window(
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            ) {
+                continue;
+            }
+            // Full-screen renderers can use an elevated window. Ignore
+            // floating palettes and system overlays owned by other apps.
+            if layer != 0
+                && !(rect.origin.x <= target.x + 1.
+                    && rect.origin.y <= target.y + 1.
+                    && rect.origin.x + rect.size.width >= target.x + target.width - 1.
+                    && rect.origin.y + rect.size.height >= target.y + target.height - 1.
+                    && objc2_app_kit::NSWorkspace::sharedWorkspace()
+                        .frontmostApplication()
+                        .is_some_and(|app| i64::from(app.processIdentifier()) == pid))
             {
                 continue;
             }
@@ -163,7 +206,7 @@ mod mac {
         core_graphics::access::ScreenCaptureAccess.preflight()
     }
 
-    pub fn grab(id: u32, selection: Option<Selection>) -> Result<(Target, Vec<u8>), String> {
+    pub fn frame(id: u32, selection: Option<Selection>) -> Result<(Target, Frame), String> {
         if let Some(picked) = selection.filter(|s| s.id == id) {
             let mut screen = screens()?
                 .into_iter()
@@ -172,6 +215,7 @@ mod mac {
             screen.pid = front(&screen).0;
             return screenshot(screen, &picked.filter);
         }
+
         if !allowed() {
             return Err("Sem permissão de Gravação de Tela.".into());
         }
@@ -219,7 +263,7 @@ mod mac {
         screenshot(selected, &filter)
     }
 
-    fn screenshot(selected: Target, filter: &SCContentFilter) -> Result<(Target, Vec<u8>), String> {
+    fn screenshot(selected: Target, filter: &SCContentFilter) -> Result<(Target, Frame), String> {
         let (width, height) = image_size(selected.width, selected.height);
         let config = SCStreamConfiguration::new()
             .with_width(width)
@@ -231,11 +275,14 @@ mod mac {
             return Err("A captura tem dimensões inesperadas.".into());
         }
         let rgba = image.rgba_data().map_err(|_| "Falha ao ler a imagem.")?;
-        let mut jpeg = Vec::new();
-        Encoder::new(&mut jpeg, 82)
-            .encode(&rgba, width as u16, height as u16, ColorType::Rgba)
-            .map_err(|_| "Falha ao comprimir a imagem.")?;
-        Ok((selected, jpeg))
+        Ok((
+            selected,
+            Frame {
+                width: width as usize,
+                height: height as usize,
+                rgba,
+            },
+        ))
     }
 }
 
@@ -265,13 +312,36 @@ pub fn allowed() -> bool {
     false
 }
 #[cfg(not(target_os = "macos"))]
-pub fn grab(_: u32, _: Option<Selection>) -> Result<(Target, Vec<u8>), String> {
+pub fn frame(_: u32, _: Option<Selection>) -> Result<(Target, crate::vision::Frame), String> {
     Err("A captura requer macOS 14 ou posterior.".into())
+}
+
+pub fn grab(id: u32, selection: Option<Selection>) -> Result<(Target, Vec<u8>), String> {
+    let (target, frame) = frame(id, selection)?;
+    Ok((target, frame.jpeg(None)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assigns_windows_on_offset_and_spanning_displays() {
+        let target = Target {
+            id: 2,
+            pid: 1,
+            x: -1600.,
+            y: -200.,
+            width: 1600.,
+            height: 900.,
+        };
+        assert!(target.contains_window(-1600., -200., 1600., 900.));
+        assert!(target.contains_window(-1600., -200., 3600., 900.));
+        assert!(target.contains_window(-800., 100., 300., 240.));
+        assert!(!target.contains_window(0., 0., 1440., 900.));
+        assert!(!target.contains_window(-5., 0., 1440., 900.));
+        assert!(!target.contains_window(-1600., 700., 1600., 900.));
+    }
 
     #[test]
     fn jpeg_preserves_aspect_ratio_without_upscaling() {

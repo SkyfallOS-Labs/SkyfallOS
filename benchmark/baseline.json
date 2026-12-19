@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "score": 75,
+  "contextBytes": 3538,
+  "originalBytes": 15462,
+  "rubric": {
+    "Understanding": {
+      "Recover an older Blender request": true,
+      "Recover soundtrack from a music paraphrase": false,
+      "Find late matches in a long document": true,
+      "Separate comments from recommendations in a mixed page replay": null
+    },
+    "Visual guidance": {
+      "Track scrolling and hide lost highlights": true,
+      "Map cropped highlights and drag endpoints": true,
+      "Validate overlay geometry": true,
+      "Reacquire a resized target after diagonal movement": null
+    },
+    "Desktop control": {
+      "Route a simple app launch locally": true,
+      "Preserve a compound editing request for the agent": true,
+      "Map points on a display left of the primary": true,
+      "Verify a timeline edit from before and after frames": null
+    },
+    "Voice and steering": {
+      "Split successive phrases without overlap": true,
+      "Reject steady noise and short bursts": true,
+      "Recognize direct corrections in both languages": true,
+      "Recognize a polite interruption without cancelling a normal request": false
+    },
+    "Efficiency and safeguards": {
+      "Keep under half the serialized history on the ten-turn fixture": true,
+      "Crop local changes and preserve broad changes": true,
+      "Reject invalid actions and stop batches at an answer": true,
+      "Restrict unrelated app launches": true
+    }
+  }
+}

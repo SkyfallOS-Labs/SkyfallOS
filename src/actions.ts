@@ -1,6 +1,9 @@
 export type Action =
   | { kind: "open"; app: string }
   | { kind: "overlay"; text: string }
+  | { kind: "full_screen" }
+  | { kind: "wait_change" }
+  | { kind: "drag"; x: number; y: number; to_x: number; to_y: number }
   | { kind: "click"; x: number; y: number }
   | { kind: "multi_click"; x: number; y: number; count: number }
   | { kind: "type" | "ask" | "done"; text: string }
@@ -8,6 +11,7 @@ export type Action =
   | { kind: "key"; key: string }
   | { kind: "scroll"; delta: number }
   | { kind: "read_text" }
+  | { kind: "search_page"; query: string; offset: number; notes: string }
   | {
       kind: "draw";
       id: string;
@@ -26,8 +30,18 @@ export function describe(action: Action) {
   switch (action.kind) {
     case "open":
       return "Abrir " + action.app;
+    case "wait_change":
+      return "Aguardando mudança na tela";
+    case "full_screen":
+      return "Ver a tela inteira";
+    case "drag":
+      return "Arrastar a partir do ponto destacado";
     case "click":
       return "Clicar no ponto destacado";
+    case "search_page":
+      return action.query
+        ? "Buscando “" + action.query + "” na página"
+        : "Lendo a página";
     case "read_text":
       return "Lendo o texto da página";
     case "draw":

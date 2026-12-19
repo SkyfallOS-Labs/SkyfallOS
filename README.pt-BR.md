@@ -6,11 +6,13 @@ Uma barra de voz no topo do monitor principal. O Skyfall pode abrir aplicativos,
 
 **macOS 14+ · Tauri 2 · Rust · TypeScript · MIT**
 
+[Baixe a prévia para macOS e consulte as instruções de instalação](https://github.com/SkyfallOS-Labs/SkyfallOS/releases/tag/v0.1.0-preview.1)
+
 ## Primeiros comandos
 
-Abra os ajustes, cole sua chave e escolha **Salvar e ouvir**. Permita o acesso ao microfone. O indicador verde acompanha o volume da entrada. Diga **“Oi, você está me ouvindo?”**. Após a transcrição, o Skyfall responde na tela. Essa saudação dispensa captura de tela.
+Abra os ajustes, cole sua chave e escolha **Salvar e ouvir**. Permita o acesso ao microfone. As barras da ilha acompanham sua voz. Diga **“Oi, você está me ouvindo?”**. Após a transcrição, o Skyfall responde na tela. Essa saudação dispensa captura de tela.
 
-A barra reconhece uma pausa de cerca de 0,8 segundo, transcreve a fala, executa o pedido e volta a escutar. Aguarde o indicador verde antes da próxima frase. Diga **“parar”** ou pressione **⌘ ⇧ K** para interromper. Clique no microfone ou use **⌘ ⇧ Espaço** para retomar.
+A barra reconhece uma pausa de cerca de 0,54 segundo, transcreve a fala, executa o pedido e volta a escutar. Aguarde as barras pararem antes da próxima frase. Diga **“parar”** ou pressione **⌘ ⇧ K** para interromper. Clique na barra ou use **⌘ ⇧ Espaço** para retomar.
 
 | Pedido | Resultado esperado |
 | --- | --- |
@@ -33,13 +35,17 @@ O modo **Automático** vem ativado. Desative-o para revisar cada ação de contr
 
 Escolha um provedor compatível com Chat Completions multimodal e respostas JSON. A transcrição aceita um endpoint multipart que receba WAV e retorne um campo de texto chamado `text`. Cada serviço aceita sua própria chave. Se os dois endereços têm a mesma origem, a voz pode reutilizar a chave de visão. HTTP é aceito apenas em loopback.
 
-O app roda localmente. O provedor de transcrição recebe o áudio após cada pausa detectada ou ao completar 45 segundos de fala. O provedor de visão recebe o comando, o contexto recente, as ações da tarefa e um JPEG do monitor selecionado por passo. As janelas do Skyfall são excluídas da captura. As chamadas saem diretamente do Rust. O Skyfall guarda as chaves, os modelos e os endereços nas Chaves do macOS. O painel mostra se existe uma chave salva. Para apagá-la, use **Remover chaves salvas**. As capturas e o histórico ficam em memória. O Skyfall não impõe cota semanal. Cada serviço aplica seus preços, limites e políticas de retenção. Interromper uma tarefa pode deixar chamadas já enviadas na fatura.
+Peça “resuma os comentários carregados” ou “destaque o primeiro comentário sobre áudio”. O Skyfall lê o documento via Acessibilidade sem selecionar nem copiar o conteúdo. Pode usar descrições de imagens e a captura da tela. Alguns apps expõem apenas parte do texto. A busca local é literal e ignora maiúsculas. Cada leitura envia ao provedor até 6.000 caracteres ou oito trechos com contexto. Os passos seguintes mantêm a última leitura e anotações. Comentários ainda não carregados e respostas recolhidas exigem navegação. O Skyfall pode arrastar controles em linha reta e observar mudanças por até quatro segundos por espera. Dos últimos dez turnos, envia os dois mais recentes e até três trechos com palavras em comum com o pedido.
+
+Destaques com detalhes visuais suficientes acompanham movimentos horizontais ou verticais. Enquanto houver rastreamento, o Skyfall captura a tela localmente a cada 350 ms aproximadamente, inclusive após a tarefa. Essas amostras não são registradas nem enviadas ao provedor. Se perder o alvo, o destaque some até reencontrá-lo. Alvos sem detalhes ficam fixos. Limpe a tela ou pare a escuta para encerrar o rastreamento.
+
+O app roda localmente. O provedor de transcrição recebe o áudio após cada pausa detectada ou ao completar 45 segundos de fala. O provedor de visão recebe o comando, o contexto recente, as ações da tarefa e um JPEG do monitor selecionado ou de um recorte por passo visual. As janelas do Skyfall são excluídas da captura. As chamadas saem diretamente do Rust. O Skyfall guarda as chaves, os modelos e os endereços nas Chaves do macOS. O painel mostra se existe uma chave salva. Para apagá-la, use **Remover chaves salvas**. As capturas e o histórico podem aparecer nos registros locais. O Skyfall não impõe cota semanal. Cada serviço aplica seus preços, limites e políticas de retenção. Interromper uma tarefa pode deixar chamadas já enviadas na fatura.
 
 ### Permissões do Mac
 
 Em **Ajustes do Sistema → Privacidade e Segurança**, permita Microfone para falar, Gravação de Tela para compartilhar o monitor, Acessibilidade para executar cliques e teclas e Automação para controlar o Editor de Texto e o Notas. Confira o estado em **Ajustes do Skyfall → Gravação de Tela**. Você também pode clicar em **Compartilhar monitor pelo macOS** e selecionar uma tela no seletor do sistema. O app testa uma captura local, descarta a imagem e usa a seleção durante a sessão. Na primeira abertura o Skyfall pede Gravação de Tela e Acessibilidade. Reinicie o app se o sistema solicitar. Sem Gravação de Tela, o agente continua funcionando sem ver o monitor: abre apps, digita e usa atalhos no app em primeiro plano, mas não clica. Se uma versão anterior continuar autorizada e o app indicar acesso pendente, remova a entrada antiga em Privacidade e Segurança e adicione a cópia instalada de Skyfall.app.
 
-A barra usa Liquid Glass nos sistemas compatíveis e o efeito HUD em versões anteriores. Em **Monitor para visão e respostas**, escolha uma tela por vez. A barra continua no monitor principal. O agente interrompe a tarefa se a tela selecionada mudar de posição ou for desconectada. Cada tarefa visual usa imagens sucessivas. O app mantém até quatro trechos de áudio pendentes e oito comandos transcritos na fila. Parar cancela as solicitações pendentes e limpa a fila.
+A barra usa Liquid Glass nos sistemas compatíveis e o efeito HUD em versões anteriores. Em **Monitor para visão e respostas**, escolha uma tela por vez. A barra continua no monitor principal. A barra e a camada de desenhos podem acompanhar os Spaces em tela cheia do macOS. O agente interrompe a tarefa se a tela selecionada mudar de posição ou for desconectada. Se o mesmo app tiver janelas em vários monitores, clique primeiro na janela desejada. O Skyfall bloqueia a digitação quando a Acessibilidade indica que a janela em foco está em outro monitor. Jogos em modo exclusivo e vídeos protegidos podem restringir a exibição ou a captura. Cada tarefa visual usa imagens sucessivas. O app mantém até quatro trechos de áudio pendentes e oito comandos transcritos na fila. Parar cancela as solicitações pendentes e limpa a fila.
 
 ## Desenvolvimento
 

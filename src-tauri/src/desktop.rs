@@ -16,6 +16,7 @@ pub fn open(app: &str) -> Result<(), String> {
 }
 
 pub fn card(window: &WebviewWindow, text: &str) -> Result<(), String> {
+    crate::prepare_overlay(window.app_handle())?;
     let layer = crate::overlay(window.app_handle());
     layer
         .emit_to("overlay", "card", text)
@@ -28,6 +29,7 @@ pub fn card(window: &WebviewWindow, text: &str) -> Result<(), String> {
 pub fn heard(window: WebviewWindow, text: String) -> Result<(), String> {
     crate::panel(&window)?;
     let text: String = text.chars().take(160).collect();
+    crate::prepare_overlay(window.app_handle())?;
     let layer = crate::overlay(window.app_handle());
     layer
         .emit_to("overlay", "heard", text)
@@ -82,6 +84,15 @@ pub fn description(action: &Action) -> String {
         Action::Open { app } => format!("Abrir {app}?"),
         Action::Type { text } => format!("Digitar “{text}”?"),
         Action::Key { key } => format!("Pressionar {key}?"),
+        Action::Drag { to_x, to_y, .. } => format!(
+            "Arrastar até {:.0}%, {:.0}% da tela?",
+            to_x * 100.,
+            to_y * 100.
+        ),
+        Action::WaitChange {} => "Observar a tela por até 4 segundos?".into(),
+        Action::FullScreen {} => "Ver a tela inteira?".into(),
+        Action::ReadText {} => "Ler o texto do app em foco?".into(),
+        Action::SearchPage { query, .. } => format!("Ler o texto do app e buscar “{query}”?"),
         Action::Scroll { delta } => format!("Rolar {delta} linhas?"),
         _ => "Permitir esta ação?".into(),
     }

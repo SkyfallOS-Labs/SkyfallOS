@@ -2,7 +2,11 @@ mod capture;
 mod credentials;
 mod desktop;
 mod input;
+mod page;
 mod provider;
+#[cfg(target_os = "macos")]
+mod spaces;
+mod vision;
 mod voice;
 
 use capture::Target;
@@ -10,7 +14,7 @@ use provider::{Action, Config};
 use serde_json::json;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::oneshot;
 
@@ -24,8 +28,11 @@ struct Runtime {
     mic: Option<oneshot::Sender<()>>,
     /// What the user said while a task runs; read by the task at its next step.
     inbox: Vec<String>,
-    /// Drawings that rewrite themselves for each phrase heard.
-    live: Vec<provider::Live>,
+    /// Everything drawn on screen; those with a `live` instruction rewrite
+    /// themselves for each phrase heard.
+    drawings: Vec<provider::Live>,
+    pins: std::collections::HashMap<String, Pin>,
+    tracking: bool,
     /// Display the drawings are on, and the last phrases they saw.
     canvas: Option<Target>,
     recent: Vec<String>,
@@ -45,33 +52,125 @@ fn overlay(app: &AppHandle) -> WebviewWindow {
 fn erase(app: &AppHandle, id: &str) {
     let shared = app.state::<Shared>();
     let mut state = shared.lock().unwrap();
-    state.live.retain(|w| !id.is_empty() && w.id != id);
-    if state.live.is_empty() {
+    if id.is_empty() {
+        state.canvas = None;
+    }
+    state.pins.retain(|key, _| !id.is_empty() && key != id);
+    state.drawings.retain(|w| !id.is_empty() && w.id != id);
+    let count = state.drawings.iter().filter(|w| !w.live.is_empty()).count();
+    if count == 0 {
         state.recent.clear();
     }
-    let count = state.live.len();
     drop(state);
     let _ = overlay(app).emit_to("overlay", "erase", id);
     let _ = app.emit_to("main", "live", count);
 }
 /// Shows or updates a drawing on the overlay, in the overlay's own pixels.
 fn draw(app: &AppHandle, canvas: &Target, widget: &provider::Live) -> Result<(), String> {
-    let layer = overlay(app);
-    layer
-        .emit_to(
-            "overlay",
-            "draw",
-            json!({"id":widget.id,"style":widget.style,"text":widget.text,
+    emit_drawing(app, canvas, widget)?;
+    overlay(app).show().map_err(|e| e.to_string())
+}
+fn emit_drawing(app: &AppHandle, canvas: &Target, widget: &provider::Live) -> Result<(), String> {
+    app.emit_to(
+        "overlay",
+        "draw",
+        json!({"id":widget.id,"style":widget.style,"text":widget.text,
                    "x":widget.x*canvas.width,"y":widget.y*canvas.height,
                    "w":widget.w*canvas.width,"h":widget.h*canvas.height}),
-        )
-        .map_err(|e| e.to_string())?;
-    layer.show().map_err(|e| e.to_string())
+    )
+    .map_err(|e| e.to_string())
 }
-fn place(app: &AppHandle, canvas: &Target, action: &Action) -> Result<(), String> {
+/// A single local capture loop for all pinned highlights. No provider requests
+/// or trace images. Never apply a result to a replacement with the same id.
+#[derive(Clone)]
+struct Pin {
+    template: std::sync::Arc<vision::Anchor>,
+    pid: i32,
+    visible: bool,
+}
+
+async fn track(app: AppHandle) {
+    let shared = app.state::<Shared>();
+    loop {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let (canvas, selection, pins) = {
+            let mut state = shared.lock().unwrap();
+            if state.pins.is_empty() {
+                state.tracking = false;
+                return;
+            }
+            (
+                state.canvas.clone().unwrap(),
+                state.selection.clone(),
+                state.pins.clone(),
+            )
+        };
+        if !capture::aligned(&canvas) {
+            erase(&app, "");
+            let _ = overlay(&app).hide();
+            continue;
+        }
+        let id = canvas.id;
+        let results = blocking(move || {
+            let frame = capture::frame(id, selection).ok();
+            Ok(pins
+                .into_iter()
+                .map(|(key, pin)| {
+                    let at = frame.as_ref().and_then(|(target, f)| {
+                        if target.pid != pin.pid {
+                            return None;
+                        }
+                        pin.template.locate(f)
+                    });
+                    (key, pin.template, at)
+                })
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap_or_default();
+        for (key, template, at) in results {
+            let mut state = shared.lock().unwrap();
+            let Some(pin) = state.pins.get_mut(&key) else {
+                continue;
+            };
+            if !std::sync::Arc::ptr_eq(&template, &pin.template) {
+                continue;
+            }
+            let visible = pin.visible;
+            pin.visible = at.is_some();
+            if let Some((x, y)) = at {
+                if let Some(widget) = state.drawings.iter_mut().find(|w| w.id == key) {
+                    if !visible || widget.x != x || widget.y != y {
+                        widget.x = x;
+                        widget.y = y;
+                        let _ = emit_drawing(&app, &canvas, widget);
+                    }
+                }
+            } else if visible {
+                let _ = app.emit_to("overlay", "erase", &key);
+            }
+        }
+    }
+}
+fn place(
+    app: &AppHandle,
+    canvas: &Target,
+    action: &Action,
+    frame: Option<&vision::Frame>,
+) -> Result<(), String> {
     match action {
         Action::Erase { id } => erase(app, id),
-        Action::Draw { id, style, x, y, w, h, text, live, follow } => {
+        Action::Draw {
+            id,
+            style,
+            x,
+            y,
+            w,
+            h,
+            text,
+            live,
+            follow,
+        } => {
             let widget = provider::Live {
                 id: id.clone(),
                 style: style.clone(),
@@ -83,16 +182,33 @@ fn place(app: &AppHandle, canvas: &Target, action: &Action) -> Result<(), String
                 live: live.trim().to_owned(),
                 follow: follow.trim().to_owned(),
             };
-            draw(app, canvas, &widget)?;
+            let anchor = frame
+                .filter(|_| style == "highlight" && widget.live.is_empty())
+                .and_then(|f| vision::Anchor::new(f, *x, *y, *w, *h));
             let shared = app.state::<Shared>();
             let mut state = shared.lock().unwrap();
-            state.canvas = Some(canvas.clone());
-            state.live.retain(|w| w.id != widget.id);
-            if !widget.live.is_empty() {
-                state.live.push(widget);
+            emit_drawing(app, canvas, &widget)?;
+            state.pins.remove(id);
+            if let Some(template) = anchor {
+                state.pins.insert(
+                    id.clone(),
+                    Pin {
+                        template: std::sync::Arc::new(template),
+                        pid: canvas.pid,
+                        visible: true,
+                    },
+                );
+                if !state.tracking {
+                    state.tracking = true;
+                    tauri::async_runtime::spawn(track(app.clone()));
+                }
             }
-            let count = state.live.len();
+            state.canvas = Some(canvas.clone());
+            state.drawings.retain(|w| w.id != widget.id);
+            state.drawings.push(widget);
+            let count = state.drawings.iter().filter(|w| !w.live.is_empty()).count();
             drop(state);
+            overlay(app).show().map_err(|e| e.to_string())?;
             let _ = app.emit_to("main", "live", count);
         }
         _ => {}
@@ -113,16 +229,37 @@ async fn live(window: WebviewWindow, text: String) -> Result<bool, String> {
     let (widgets, recent, canvas, selection) = {
         let shared = app.state::<Shared>();
         let state = shared.lock().unwrap();
-        if state.live.is_empty() {
+        let widgets: Vec<_> = state
+            .drawings
+            .iter()
+            .filter(|w| !w.live.is_empty())
+            .cloned()
+            .collect();
+        if widgets.is_empty() {
             return Ok(true);
         }
-        (state.live.clone(), state.recent.clone(), state.canvas.clone(), state.selection.clone())
+        (
+            widgets,
+            state.recent.clone(),
+            state.canvas.clone(),
+            state.selection.clone(),
+        )
     };
-    let Some(canvas) = canvas else { return Ok(true) };
+    let Some(canvas) = canvas else {
+        return Ok(true);
+    };
+    if !capture::aligned(&canvas) {
+        erase(&app, "");
+        let _ = overlay(&app).hide();
+        return Ok(true);
+    }
     let follows = widgets.iter().any(|w| !w.follow.is_empty());
     let jpeg = if follows {
         let id = canvas.id;
-        blocking(move || capture::grab(id, selection)).await.ok().map(|(_, j)| j)
+        blocking(move || capture::grab(id, selection))
+            .await
+            .ok()
+            .map(|(_, j)| j)
     } else {
         None
     };
@@ -134,7 +271,10 @@ async fn live(window: WebviewWindow, text: String) -> Result<bool, String> {
         match &update {
             Ok(u) if u.command => "command for Skyfall".to_string(),
             Ok(u) => serde_json::to_string(
-                &u.widgets.iter().map(|w| (&w.id, &w.text)).collect::<Vec<_>>()
+                &u.widgets
+                    .iter()
+                    .map(|w| (&w.id, &w.text))
+                    .collect::<Vec<_>>()
             )
             .unwrap_or_default(),
             Err(e) => format!("ERROR {e}"),
@@ -142,6 +282,7 @@ async fn live(window: WebviewWindow, text: String) -> Result<bool, String> {
         started.elapsed().as_millis()
     ));
     let update = update?;
+    aligned(&canvas)?;
     if update.command {
         return Ok(true);
     }
@@ -153,11 +294,17 @@ async fn live(window: WebviewWindow, text: String) -> Result<bool, String> {
     }
     let mut changed = Vec::new();
     for patch in update.widgets {
-        let Some(widget) = state.live.iter_mut().find(|w| w.id == patch.id) else {
+        let Some(widget) = state
+            .drawings
+            .iter_mut()
+            .find(|w| w.id == patch.id && !w.live.is_empty())
+        else {
             continue;
         };
         widget.text = patch.text.chars().take(3000).collect();
-        let inside = [patch.x, patch.y, patch.w, patch.h].iter().all(|v| (0.0..=1.0).contains(v))
+        let inside = [patch.x, patch.y, patch.w, patch.h]
+            .iter()
+            .all(|v| (0.0..=1.0).contains(v))
             && patch.w > 0.0
             && patch.h > 0.0;
         if !widget.follow.is_empty() && inside {
@@ -308,12 +455,29 @@ fn resize(window: &WebviewWindow, expanded: bool) -> Result<(), String> {
     };
     let x = (screen.width - width) / 2.;
     let y = work.position.y as f64 / scale + 6.;
-    window
-        .set_size(LogicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
-    window
-        .set_position(LogicalPosition::new(x, y))
-        .map_err(|e| e.to_string())
+    place_window(window, x, y, width, height)
+}
+
+fn place_window(
+    window: &WebviewWindow,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        spaces::place(window, x, y, width, height)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_position(tauri::LogicalPosition::new(x, y))
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -321,18 +485,49 @@ fn displays(window: WebviewWindow) -> Result<Vec<Target>, String> {
     panel(&window)?;
     capture::screens()
 }
+/// Refresh placement after an arrangement change, including local replies
+/// that have no agent step or screenshot to realign the overlay.
+fn prepare_overlay(app: &AppHandle) -> Result<Target, String> {
+    let shared = app.state::<Shared>();
+    let (selected, canvas) = {
+        let state = shared.lock().unwrap();
+        (state.display, state.canvas.clone())
+    };
+    let current = capture::screens()?
+        .into_iter()
+        .find(|t| selected.is_none_or(|id| id == t.id));
+    if canvas.is_some_and(|old| {
+        !capture::aligned(&old) || current.as_ref().is_none_or(|t| t.id != old.id)
+    }) {
+        erase(app, "");
+    }
+    let Some(screen) = current else {
+        let _ = overlay(app).hide();
+        return Err("Selecione um monitor conectado nos ajustes.".into());
+    };
+    position_overlay(app, &screen)?;
+    Ok(screen)
+}
+
 fn position_overlay(app: &AppHandle, target: &Target) -> Result<(), String> {
-    let layer = overlay(app);
-    let origin = LogicalPosition::new(target.x, target.y);
-    layer.set_position(origin).map_err(|e| e.to_string())?;
-    layer
-        .set_size(LogicalSize::new(target.width, target.height))
-        .map_err(|e| e.to_string())?;
-    layer.set_position(origin).map_err(|e| e.to_string())
+    place_window(
+        &overlay(app),
+        target.x,
+        target.y,
+        target.width,
+        target.height,
+    )
 }
 #[tauri::command]
 fn select_display(window: WebviewWindow, id: u32) -> Result<(), String> {
     panel(&window)?;
+    apply_display(&window, id, None)
+}
+fn apply_display(
+    window: &WebviewWindow,
+    id: u32,
+    selection: Option<capture::Selection>,
+) -> Result<(), String> {
     let target = capture::screens()?
         .into_iter()
         .find(|screen| screen.id == id)
@@ -340,12 +535,13 @@ fn select_display(window: WebviewWindow, id: u32) -> Result<(), String> {
     overlay(window.app_handle())
         .hide()
         .map_err(|e| e.to_string())?;
+    erase(window.app_handle(), "");
     position_overlay(window.app_handle(), &target)?;
     let shared = window.state::<Shared>();
     let mut state = shared.lock().unwrap();
     state.display = Some(id);
-    if state.selection.as_ref().is_some_and(|s| s.id != id) {
-        state.selection = None;
+    if selection.is_some() || state.selection.as_ref().is_some_and(|s| s.id != id) {
+        state.selection = selection;
     }
     Ok(())
 }
@@ -357,10 +553,7 @@ async fn share_monitor(window: WebviewWindow) -> Result<u32, String> {
     let id = selected.id;
     let test = selected.clone();
     blocking(move || capture::grab(id, Some(test)).map(|_| ())).await?;
-    let shared = window.state::<Shared>();
-    let mut state = shared.lock().unwrap();
-    state.selection = Some(selected);
-    state.display = Some(id);
+    apply_display(&window, id, Some(selected))?;
     Ok(id)
 }
 
@@ -372,7 +565,9 @@ fn unmark(app: &AppHandle) {
 fn mark(app: &AppHandle, target: &Target, action: &Action) -> Result<(), String> {
     let layer = overlay(app);
     let (x, y, text) = match action {
-        Action::Click { x, y } | Action::MultiClick { x, y, .. } => (*x, *y, ""),
+        Action::Click { x, y } | Action::Drag { x, y, .. } | Action::MultiClick { x, y, .. } => {
+            (*x, *y, "")
+        }
         Action::Mark { x, y, text } => (*x, *y, text.as_str()),
         _ => return Ok(()),
     };
@@ -456,8 +651,6 @@ const ACT: &str = "{\"harness\":\"Você respondeu prometendo uma ação sem exec
 
 const MAX_BATCHES: usize = 20;
 const REPEATED: &str = "{\"harness\":\"Você já mandou exatamente estas ações antes nesta tarefa e a tela não avançou. Não repita: tente outro caminho (atalho, menu, outro campo) ou use ask.\"}";
-/// Characters of copied text handed to the model (~6k tokens).
-const READ_LIMIT: usize = 24_000;
 
 /// Whether the agent may open `app`: the user named it (or a common alias), or
 /// it is already part of this task. Stops detours like opening Safari to look
@@ -583,7 +776,10 @@ impl Trace {
 /// Where a normalized action point lands on screen, in logical points.
 fn landing(target: &Target, action: &Action) -> serde_json::Value {
     match action {
-        Action::Click { x, y } | Action::MultiClick { x, y, .. } | Action::Mark { x, y, .. } => {
+        Action::Click { x, y }
+        | Action::Drag { x, y, .. }
+        | Action::MultiClick { x, y, .. }
+        | Action::Mark { x, y, .. } => {
             json!({
                 "screen_x": (target.x + x * target.width).round(),
                 "screen_y": (target.y + y * target.height).round(),
@@ -626,7 +822,7 @@ async fn agent(
         Err(error) => log(&format!("   error after {elapsed} ms: {error:?}")),
     }
     // Let the last action render, then keep a picture of the outcome.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
     let final_image = match trace.display {
         Some(id) => {
             let selection = app.state::<Shared>().lock().unwrap().selection.clone();
@@ -656,13 +852,10 @@ async fn steps(
 ) -> Result<(), String> {
     let draft = prompt.to_lowercase().contains("slack");
     let mut history = context;
+    let mut document: Option<(i32, String, String)> = None;
+    let mut excerpt_index: Option<usize> = None;
     let shared = app.state::<Shared>();
-    let selected = shared.lock().unwrap().display;
-    let screen = capture::screens()?
-        .into_iter()
-        .find(|t| selected.is_none_or(|id| id == t.id))
-        .ok_or("Selecione um monitor conectado nos ajustes.")?;
-    position_overlay(app, &screen)?;
+    let screen = prepare_overlay(app)?;
     let id = screen.id;
     trace.display = Some(id);
     let mut warned = false;
@@ -673,10 +866,15 @@ async fn steps(
     let mut opened_apps: Vec<String> = Vec::new();
     let mut start_app = String::new();
     let bar = app.get_webview_window("main").unwrap();
+    let mut previous: Option<(i32, String, vision::Frame)> = None;
+    let mut verify_change = false;
     for step in 1..=MAX_BATCHES {
         // Speech heard while the task runs steers it right away instead of
         // waiting in a queue for the next task.
         let heard = std::mem::take(&mut shared.lock().unwrap().inbox);
+        if !heard.is_empty() {
+            verify_change = false;
+        }
         for text in heard {
             log(&format!("   user said during task: {text:?}"));
             trace.event("steer", json!({"step":step,"text":text}));
@@ -687,8 +885,8 @@ async fn steps(
         }
         aligned(&screen)?;
         let selection = shared.lock().unwrap().selection.clone();
-        let (mut target, jpeg) = match blocking(move || capture::grab(id, selection)).await {
-            Ok((target, jpeg)) => (target, Some(jpeg)),
+        let (mut target, frame) = match blocking(move || capture::frame(id, selection)).await {
+            Ok((target, frame)) => (target, Some(frame)),
             // Without Screen Recording the agent still acts on the front app by name.
             Err(_) => {
                 if !warned {
@@ -710,18 +908,52 @@ async fn steps(
         }
         aligned(&screen)?;
         let pid = target.pid;
-        let window = blocking(move || Ok(input::window(pid)))
+        let source = target.clone();
+        let window = blocking(move || Ok(input::window(&source)))
             .await
             .ok()
             .flatten()
             .unwrap_or_default();
+        let crop = match (&previous, &frame) {
+            (Some((owner, title, old)), Some(current))
+                if verify_change && *owner == pid && *title == window =>
+            {
+                current.change(old)
+            }
+            _ => None,
+        };
+        verify_change = false;
+        let jpeg = frame.as_ref().map(|f| f.jpeg(crop)).transpose()?;
+        previous = frame.map(|f| (pid, window.clone(), f));
+        // Skyfall's own windows are left out of screenshots, so the model
+        // learns what it has drawn from this list instead.
+        let drawn: Vec<serde_json::Value> = {
+            let state = shared.lock().unwrap();
+            state.drawings.iter().filter(|w|state.pins.get(&w.id).is_none_or(|pin|pin.visible))
+            .map(|w| {
+                json!({"id":w.id,"style":w.style,"x":w.x,"y":w.y,"w":w.w,"h":w.h,
+                       "text":w.text.chars().take(160).collect::<String>(),"live":w.live,"follow":w.follow})
+            })
+            .collect()
+        };
         let view = provider::Screen {
             jpeg: jpeg.as_deref(),
             front: &front,
             window: &window,
+            drawings: &drawn,
         };
         let asked = std::time::Instant::now();
-        let result = provider::analyze(&config, &view, prompt, &history).await?;
+        if let Some(region) = crop {
+            history.push(json!({"harness":"Imagem atual: recorte da mudança. Coordenadas relativas ao recorte.","recorte_px":region}).to_string());
+        }
+        let mut result = provider::analyze(&config, &view, prompt, &history).await?;
+        if let (Some(region), Some((_, _, f))) = (crop, &previous) {
+            history.pop();
+            for action in &mut result.actions {
+                f.restore(region, action);
+                action.validate()?;
+            }
+        }
         log(&format!(
             "   step {step} front={front:?} pid={} screen={} model_ms={} {}",
             target.pid,
@@ -743,7 +975,7 @@ async fn steps(
             "step",
             json!({"step":step,"front":front,"pid":target.pid,"image":shot,
                    "screen":{"x":target.x,"y":target.y,"width":target.width,"height":target.height},
-                   "image_size":jpeg.as_ref().map(|_| capture::image_size(target.width, target.height)),
+                   "crop":crop,"image_size":jpeg.as_ref().map(|_| capture::image_size(target.width, target.height)),
                    "model_ms":asked.elapsed().as_millis(),"tokens":result.detail,
                    "history_sent":history,"raw":result.raw,"actions":result.actions,
                    "rejected":result.rejected}),
@@ -779,6 +1011,10 @@ async fn steps(
             actions.truncate(1);
         }
         let count = actions.len();
+        let drew_only = actions
+            .iter()
+            .take_while(|a| !a.is_terminal())
+            .all(|a| matches!(a, Action::Draw { .. } | Action::Erase { .. }));
         for (index, action) in actions.into_iter().enumerate() {
             if jpeg.is_none() && action.needs_screen() {
                 return Err(BLIND_CLICK.into());
@@ -789,7 +1025,9 @@ async fn steps(
             let terminal = action.is_terminal();
             // A conclusion in the same batch as actions was never checked against
             // the screen. Look again first.
-            if terminal && index > 0 {
+            // Drawings change nothing the screenshot could confirm, so an
+            // answer after them needs no second look.
+            if terminal && index > 0 && !drew_only {
                 log("     deferred conclusion until the next screenshot");
                 trace.event("deferred", json!({"step":step,"answer":action}));
                 history.push(VERIFY.into());
@@ -843,7 +1081,7 @@ async fn steps(
                 rx.await.map_err(|_| "Cancelado.")?
             } else if action.points() {
                 // Let the agent cursor reach the target before the click lands.
-                tokio::time::sleep(Duration::from_millis(280)).await
+                tokio::time::sleep(Duration::from_millis(100)).await
             }
             aligned(&target)?;
             if let Action::Open { app: name } = &action {
@@ -872,49 +1110,85 @@ async fn steps(
             }
             history.push(json!({"app":front,"acao":action}).to_string());
             if matches!(action, Action::Draw { .. } | Action::Erase { .. }) {
-                place(app, &screen, &action)?;
+                place(app, &target, &action, previous.as_ref().map(|(_, _, f)| f))?;
                 log(&format!(
                     "     drew {}",
                     serde_json::to_string(&action).unwrap_or_default()
                 ));
-                trace.event("action", json!({"step":step,"index":index,"action":action,"ok":true}));
-                continue;
-            }
-            if let Action::ReadText {} = action {
-                let handle = app.clone();
-                let source = target.clone();
-                let ran = std::time::Instant::now();
-                let text = blocking(move || {
-                    input::copy_all(&source, || {
-                        handle.state::<Shared>().lock().unwrap().generation == generation
-                    })
-                })
-                .await;
-                let chars = text.as_ref().map(|t| t.chars().count()).unwrap_or(0);
-                log(&format!(
-                    "     did read_text from {front:?} -> {} ({} ms)",
-                    match &text {
-                        Ok(_) => format!("{chars} chars"),
-                        Err(e) => format!("ERROR {e}"),
-                    },
-                    ran.elapsed().as_millis()
-                ));
                 trace.event(
                     "action",
-                    json!({"step":step,"index":index,"action":{"kind":"read_text"},
-                    "ok":text.is_ok(),"error":text.as_ref().err(),"chars":chars,
-                    "preview":text.as_ref().ok().map(|t| t.chars().take(400).collect::<String>())}),
+                    json!({"step":step,"index":index,"action":action,"ok":true}),
                 );
-                let text = text?;
-                let body: String = text.chars().take(READ_LIMIT).collect();
+                continue;
+            }
+            if matches!(action, Action::WaitChange {}) {
+                document = None;
+                let start = std::time::Instant::now();
+                let mut changed = false;
+                if let Some((_, _, base)) = &previous {
+                    while start.elapsed() < Duration::from_secs(4) {
+                        tokio::time::sleep(Duration::from_millis(180)).await;
+                        if !shared.lock().unwrap().inbox.is_empty() {
+                            break;
+                        }
+                        aligned(&screen)?;
+                        let selection = shared.lock().unwrap().selection.clone();
+                        let (now, current) =
+                            blocking(move || capture::frame(id, selection)).await?;
+                        if now.pid != pid || current.changed(base) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
                 history.push(
-                    json!({"texto_lido_de":front,"caracteres":chars,
-                    "cortado":chars > READ_LIMIT,"texto":body})
-                    .to_string(),
+                    json!({"mudou":changed,"espera_ms":start.elapsed().as_millis()}).to_string(),
                 );
-                // Read the text before doing anything else with it.
+                verify_change = changed;
                 break;
             }
+            if matches!(action, Action::FullScreen {}) {
+                break;
+            }
+            if matches!(action, Action::ReadText {} | Action::SearchPage { .. }) {
+                let (query, offset) = match &action {
+                    Action::SearchPage { query, offset, .. } => (query.as_str(), *offset as usize),
+                    _ => {
+                        document = None;
+                        ("", 0)
+                    }
+                };
+                let cached = document
+                    .as_ref()
+                    .is_some_and(|(owner, title, _)| *owner == pid && *title == window);
+                if !cached {
+                    let handle = app.clone();
+                    let source = target.clone();
+                    let text = blocking(move || {
+                        input::read_document(&source, || {
+                            handle.state::<Shared>().lock().unwrap().generation == generation
+                        })
+                    })
+                    .await;
+                    trace.event("action",json!({"step":step,"index":index,"action":action,"ok":text.is_ok(),"error":text.as_ref().err()}));
+                    document = Some((pid, window.clone(), text?));
+                } else {
+                    trace.event(
+                        "action",
+                        json!({"step":step,"index":index,"action":action,"ok":true,"cached":true}),
+                    );
+                }
+                let (_, _, text) = document.as_ref().unwrap();
+                let excerpt = page::excerpt(text, query, offset);
+                if let Some(i) = excerpt_index.take() {
+                    history.remove(i);
+                }
+                excerpt_index = Some(history.len());
+                history.push(json!({"texto_lido_de":front,"leitura":excerpt}).to_string());
+                break;
+            }
+            // A control action may navigate or load more content.
+            document = None;
             if let Action::Open { app: name } = action {
                 let opened = name.clone();
                 let result = blocking(move || desktop::open(&name)).await;
@@ -943,7 +1217,9 @@ async fn steps(
                             .await
                             .ok()
                             .flatten();
-                        log(&format!("     window of {opened:?} not on this display; brought: {brought:?}"));
+                        log(&format!(
+                            "     window of {opened:?} not on this display; brought: {brought:?}"
+                        ));
                         trace.event("bring", json!({"step":step,"app":opened,"result":brought}));
                     }
                 }
@@ -958,6 +1234,15 @@ async fn steps(
             bar.set_ignore_cursor_events(true)
                 .map_err(|e| e.to_string())?;
             let handle = app.clone();
+            verify_change = crop.is_none()
+                && matches!(
+                    action,
+                    Action::Click { .. }
+                        | Action::MultiClick { .. }
+                        | Action::Drag { .. }
+                        | Action::Type { .. }
+                        | Action::Key { .. }
+                );
             let destination = target.clone();
             let label = serde_json::to_string(&action).unwrap_or_default();
             let point = landing(&target, &action);
@@ -998,14 +1283,14 @@ async fn steps(
                 target.pid = pid;
             }
             tokio::time::sleep(Duration::from_millis(if index + 1 < count {
-                90
+                25
             } else {
                 0
             }))
             .await;
         }
         // Give the UI time to settle before the next screenshot.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(Duration::from_millis(95)).await;
     }
     Err(format!(
         "Parei após {MAX_BATCHES} rodadas sem concluir. Confira a tela e me diga como seguir."
@@ -1100,17 +1385,16 @@ fn main() {
         .setup(|app| {
             let layer = overlay(app.handle());
             layer.set_ignore_cursor_events(true)?;
-            let monitor = layer.primary_monitor()?.ok_or("Tela indisponível")?;
-            // The initial webview may be on a Retina display with a different scale.
-            let scale = monitor.scale_factor();
-            let origin = monitor.position().to_logical::<f64>(scale);
-            layer.set_position(origin)?;
-            layer.set_size(monitor.size().to_logical::<f64>(scale))?;
-            layer.set_position(origin)?;
+            if let Some(primary) = capture::screens()
+                .ok()
+                .and_then(|screens| screens.into_iter().next())
+            {
+                position_overlay(app.handle(), &primary).map_err(std::io::Error::other)?;
+            }
             let bar = app.get_webview_window("main").unwrap();
             resize(&bar, false).map_err(std::io::Error::other)?;
             bar.show()?;
-            bar.set_focus()?;
+
             #[cfg(target_os = "macos")]
             if !std::env::args().any(|arg| arg.starts_with("--")) {
                 request_permissions();
@@ -1161,6 +1445,7 @@ fn main() {
                             jpeg: jpeg.as_deref(),
                             front: "Notas",
                             window: "",
+                            drawings: &[],
                         };
                         match provider::analyze(&config, &view, prompt, &[]).await {
                             Ok(answer) => println!("{prompt} => {}", answer.raw),

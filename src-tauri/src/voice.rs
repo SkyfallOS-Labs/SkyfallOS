@@ -124,7 +124,7 @@ impl Segment {
         None
     }
 }
-const QUIET: usize = 14;
+const QUIET: usize = 9;
 /// Blocks of real speech (~240 ms) before a phrase counts; shorter bursts are noise.
 const SPOKEN: usize = 4;
 #[derive(Default)]
@@ -135,7 +135,7 @@ struct Speech {
     floor: f32,
 }
 impl Speech {
-    // 60 ms per block. End a phrase after ~840 ms of quiet so natural pauses
+    // 60 ms per block. End a phrase after ~540 ms of quiet so natural pauses
     // inside a sentence do not split one command in two.
     fn finished(&mut self, peak: u16) -> bool {
         let level = f32::from(peak);

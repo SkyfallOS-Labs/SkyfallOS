@@ -6,21 +6,26 @@ A voice bar that sits at the top of your main display. Talk to it, and Skyfall o
 
 **macOS 14+ · Tauri 2 · Rust · TypeScript · MIT**
 
+[Download the macOS preview and read the setup instructions](https://github.com/SkyfallOS-Labs/SkyfallOS/releases/tag/v0.1.0-preview.1)
+
 ## Features
 
-- **Hands-free loop.** Skyfall detects a pause of about 0.8 s, transcribes what you said, runs the request, and listens again.
+- **Hands-free loop.** Skyfall detects a pause of about 0.54 s, transcribes what you said, runs the request, and listens again.
 - **Local actions first.** Opening apps or listing notes runs on your Mac with no screenshot.
-- **Vision when needed.** For on-screen tasks, the agent looks at the selected display one step at a time and clicks, types, or presses shortcuts.
+- **Vision when needed.** For on-screen tasks, the agent looks at the selected display one step at a time and clicks, drags, types, or presses shortcuts.
 - **Dictation mode.** Open a document and every sentence you say becomes a paragraph.
 - **On-screen pointers.** The model can circle a spot and add a label to show you where something is.
+- **Drawings.** The agent can leave several boxes, labels, and highlights on screen at once: an explanation next to code it wrote, a frame around the lines with a bug, a name above someone in the camera.
+- **Live drawings.** A drawing can update with every phrase heard, without starting a new task: translating a conversation between two languages, live captions, or counting a word. Only phrases addressed to Skyfall run as commands while one is active. Say "limpa a tela" to remove them.
+- **Steering mid-task.** Anything you say while a task runs reaches it at the next step.
 - **Bring your own provider.** Any OpenAI-compatible endpoint works for vision and transcription, and keys stay in the macOS Keychain.
 - **Full local trace.** Every task keeps the images sent, the raw model replies, and each action, so you can see what the agent did and why.
 
 ## Getting started
 
-Open the settings, paste your API key, and choose **Save and listen**. Allow microphone access. A green indicator follows your input level. Say **"Hi, can you hear me?"** and Skyfall answers on screen. That greeting doesn't need a screenshot.
+Open the settings, paste your API key, and choose **Save and listen**. Allow microphone access. The bars in the island follow your voice. Say **"Hi, can you hear me?"** and Skyfall answers on screen. That greeting doesn't need a screenshot.
 
-Wait for the green indicator before your next sentence. Say **"stop"** or press **⌘ ⇧ K** to interrupt. Click the microphone or press **⌘ ⇧ Space** to resume.
+Wait for the bars to go still before your next sentence. Say **"stop"** or press **⌘ ⇧ K** to interrupt. Click the island or press **⌘ ⇧ Space** to resume.
 
 | You say | What happens |
 | --- | --- |
@@ -31,8 +36,18 @@ Wait for the green indicator before your next sentence. Say **"stop"** or press 
 | End dictation | Keeps the document open and returns to command mode. |
 | Type hello in Slack | Activates Slack and uses vision to find the message field. Check which conversation is open first. |
 | Show me where the search is | The model can point to a spot with a circle and a caption. |
+| Summarize the loaded comments on this video | Reads the focused page in sections and keeps short notes. |
+| Highlight the first comment mentioning audio | Searches loaded text and can use browser Find to bring the match into view. |
 
-**Auto** mode is on by default. Turn it off to review each control action the model proposes. Each visual task pauses after 12 steps. The agent gets up to ten previous requests and their results so it can resolve references in the conversation. Open **Activity** in settings to see the history.
+Skyfall reads the focused document through macOS Accessibility without selecting or copying its contents. It can read image descriptions when available and use screenshots for visible artwork, video and controls. Search is literal and case-insensitive. Apps may expose only part of a document. Unloaded comments and collapsed replies still need to be loaded.
+
+**Visual control across apps**
+
+- Try “Drag the playhead to the middle of the timeline” or “Highlight the export button”. Drag uses the left mouse button in a straight line.
+- After a local change, Skyfall can send just the changed region with surrounding controls. It can request a full view again. While waiting for a result it can sample locally for up to four seconds per wait.
+- Static highlights with enough visual detail follow horizontal or vertical motion on the selected display. Skyfall samples locally about every 350 ms while tracking, even after the task ends. These samples stay out of the activity log and provider requests. A lost match hides the highlight until it returns. Low-detail targets remain fixed. Clear drawings or stop listening to end tracking.
+
+**Auto** mode is on by default. Turn it off to review each control action the model proposes. Each visual task pauses after 20 steps. From the last ten turns, Skyfall sends the two most recent and up to three shorter excerpts matching words in the request. Open **Activity** in settings to see the history.
 
 ## Configuration
 
@@ -48,9 +63,10 @@ Pick a provider that supports multimodal Chat Completions with JSON responses. T
 The app runs locally and all requests go out directly from Rust.
 
 - The transcription provider receives audio after each detected pause, or after 45 seconds of speech.
-- The vision provider receives the command, recent context, the task's actions, and one JPEG of the selected display per step. Skyfall's own windows are excluded from capture.
+- The vision provider receives the command, recent context, the task's actions, and one JPEG of the selected display or a crop per visual step. Skyfall's own windows are excluded from capture.
 - Keys, models, and endpoints are stored in the macOS Keychain. Use **Remove saved keys** to delete them.
-- Screenshots and history stay in memory.
+- While a live drawing is active, each phrase heard is sent as text to the vision provider. If the drawing follows something on screen, a JPEG of the display is sent too.
+- The page reader searches locally. Each read sends up to 6,000 characters or eight matching excerpts with surrounding context to the vision provider. Later steps keep the latest excerpt and reading notes. Screenshots and request history can appear in local diagnostics.
 
 Skyfall has no usage quota of its own. Each provider applies its own pricing, limits, and retention policy. Stopping a task can still leave already-sent calls on your bill.
 
@@ -71,7 +87,7 @@ Without Screen Recording, the agent still works without seeing the display: it o
 
 ### Displays
 
-The bar uses Liquid Glass where supported and the HUD material on older systems. Under **Display for vision and answers**, choose one screen at a time; the bar stays on the main display. The agent stops a task if the selected display moves or is disconnected. Skyfall queues up to four pending audio clips and eight transcribed commands. Stopping cancels pending requests and clears the queue.
+The bar uses Liquid Glass where supported and the HUD material on older systems. Under **Display for vision and answers**, choose one screen at a time; the bar stays on the main display. The bar and overlay can join macOS full-screen Spaces. The agent stops a task if the selected display moves or is disconnected. If the same app has windows on multiple displays, click the intended window first. Skyfall blocks keyboard input when Accessibility reports the focused window on another display. Exclusive full-screen games and protected video may restrict overlay visibility or capture. Skyfall queues up to four pending audio clips and eight transcribed commands. Stopping cancels pending requests and clears the queue.
 
 ## Development
 

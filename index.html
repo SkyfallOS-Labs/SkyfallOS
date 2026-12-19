@@ -9,90 +9,167 @@
     <main>
       <div id="bar">
         <button id="mic" title="Conversar · ⌘ ⇧ Espaço" aria-label="Conversar">
-          <i data-lucide="mic"></i>
+          <i data-lucide="mic-off"></i><i data-lucide="mic"></i>
         </button>
-        <div
-          id="signal"
-          role="status"
-          aria-label="Pausado"
-          data-tauri-drag-region
-        ></div>
-        <button id="approve" hidden title="Permitir ação">
+        <span id="signal" role="status" aria-label="Pausado"></span>
+        <button
+          id="approve"
+          hidden
+          title="Permitir ação"
+          aria-label="Permitir ação"
+        >
           <i data-lucide="check"></i>
         </button>
         <button id="settings" title="Ajustes" aria-label="Ajustes">
-          <i data-lucide="settings-2"></i>
+          <i data-lucide="settings"></i>
         </button>
       </div>
       <section id="drawer" hidden>
+        <header class="intro">
+          <h2>Ajustes</h2>
+          <div class="chips">
+            <span class="chip" id="keyChip">Sem chave</span>
+            <span class="chip" id="screenChip">Tela</span>
+          </div>
+        </header>
         <form id="prefs" autocomplete="off">
-          <h2>Voz e visão</h2>
-          <label
-            >Chave da API<input
-              id="key"
-              type="password"
-              placeholder="Cole sua chave aqui"
-              autocomplete="off"
-          /></label>
-          <small id="keyState"></small>
-          <p>
-            As chaves ficam nas Chaves do macOS. Após cada pausa, sua fala vai
-            para a transcrição. Tarefas visuais compartilham apenas o monitor
-            selecionado.
-          </p>
-          <label
-            >Monitor para visão e respostas<select id="display"></select
-          ></label>
-          <button id="permission" type="button">
-            Gravação de Tela · verificar acesso
-          </button>
-          <button type="button" id="share">
-            Compartilhar monitor pelo macOS
-          </button>
-          <label class="toggle"
-            ><input id="auto" type="checkbox" checked /> Executar ações
-            automaticamente</label
-          >
-          <details>
-            <summary>Modelos e conexões</summary>
-            <label
+          <fieldset class="group">
+            <legend><i data-lucide="key-round"></i>Conta</legend>
+            <label class="field"
+              >Chave da API
+              <span class="secret">
+                <input
+                  id="key"
+                  type="password"
+                  placeholder="Cole sua chave aqui"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="reveal"
+                  data-for="key"
+                  aria-pressed="false"
+                  aria-label="Mostrar chave"
+                >
+                  <i data-lucide="eye"></i><i data-lucide="eye-off"></i>
+                </button>
+              </span>
+            </label>
+            <small id="keyState"></small>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend><i data-lucide="monitor"></i>Tela</legend>
+            <label class="field"
+              >Monitor para visão e respostas<select id="display"></select
+            ></label>
+            <div class="pair">
+              <button id="permission" type="button" class="soft">
+                <i data-lucide="shield-check"></i><span>Verificar acesso</span>
+              </button>
+              <button type="button" id="share" class="soft">
+                <i data-lucide="screen-share"></i
+                ><span>Escolher pelo macOS</span>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend><i data-lucide="sparkles"></i>Comportamento</legend>
+            <label class="switch">
+              <span>
+                <b>Executar ações automaticamente</b>
+                <small>Desligue para aprovar cada clique e tecla.</small>
+              </span>
+              <input id="auto" type="checkbox" role="switch" checked />
+            </label>
+          </fieldset>
+
+          <details class="group">
+            <summary><i data-lucide="plug"></i>Modelos e conexões</summary>
+            <label class="field"
               >Modelo de visão<input id="model" value="gpt-6-luna" required
             /></label>
-            <label
+            <label class="field"
               >Endpoint de visão<input
                 id="url"
                 type="url"
                 value="https://api.openai.com/v1/chat/completions"
                 required
             /></label>
-            <label
-              >Modelo de voz<input id="speechModel" value="gpt-transcribe" required
+            <label class="field"
+              >Modelo de voz<input
+                id="speechModel"
+                value="gpt-transcribe"
+                required
             /></label>
-            <label
+            <label class="field"
               >Endpoint de voz<input
                 id="speechUrl"
                 type="url"
                 value="https://api.openai.com/v1/audio/transcriptions"
                 required
             /></label>
-            <label
-              >Chave de voz<input
-                id="speechKey"
-                type="password"
-                placeholder="Usar a mesma chave para a mesma origem"
-            /></label>
+            <label class="field"
+              >Chave de voz
+              <span class="secret">
+                <input
+                  id="speechKey"
+                  type="password"
+                  placeholder="Usar a mesma chave para a mesma origem"
+                />
+                <button
+                  type="button"
+                  class="reveal"
+                  data-for="speechKey"
+                  aria-pressed="false"
+                  aria-label="Mostrar chave de voz"
+                >
+                  <i data-lucide="eye"></i><i data-lucide="eye-off"></i>
+                </button>
+              </span>
+            </label>
           </details>
-          <button type="button" id="forget" hidden>
-            Remover chaves salvas
-          </button>
+
+          <p class="note">
+            As chaves ficam nas Chaves do macOS. Após cada pausa, sua fala vai
+            para a transcrição. Tarefas visuais compartilham apenas o monitor
+            selecionado.
+          </p>
           <output id="status" role="status"></output>
-          <button id="save">Salvar e ouvir</button>
+          <div class="pair">
+            <button type="button" id="forget" class="soft danger" hidden>
+              <i data-lucide="trash-2"></i><span>Remover chaves</span>
+            </button>
+            <button id="save">Salvar e ouvir</button>
+          </div>
         </form>
-        <details>
-          <summary>Atividade</summary>
+
+        <details class="group">
+          <summary><i data-lucide="history"></i>Atividade</summary>
           <ol id="history"></ol>
         </details>
-        <button id="quit">Encerrar Skyfall</button>
+
+        <section class="group">
+          <h3><i data-lucide="keyboard"></i>Atalhos</h3>
+          <dl class="keys">
+            <dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>Espaço</kbd></dt>
+            <dd>Conversar</dd>
+            <dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd></dt>
+            <dd>Parar</dd>
+            <dt>“parar”</dt>
+            <dd>Parar por voz</dd>
+            <dt>“limpa a tela”</dt>
+            <dd>Apagar desenhos</dd>
+          </dl>
+        </section>
+
+        <footer>
+          <span>Skyfall 0.1.0 · código aberto</span>
+          <button id="quit" class="soft danger">
+            <i data-lucide="power"></i><span>Encerrar</span>
+          </button>
+        </footer>
       </section>
     </main>
     <div hidden id="pointer">

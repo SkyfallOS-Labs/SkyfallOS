@@ -1,7 +1,27 @@
 import "./style.css";
+import { contextFor, type Turn } from "./context";
+import { captionPosition } from "./placement";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { createIcons, Mic, Settings2, Check } from "lucide";
+import {
+  createIcons,
+  Settings,
+  Mic,
+  MicOff,
+  Check,
+  KeyRound,
+  Monitor,
+  Sparkles,
+  Plug,
+  History,
+  Keyboard,
+  Eye,
+  EyeOff,
+  Power,
+  ShieldCheck,
+  ScreenShare,
+  Trash2,
+} from "lucide";
 import { intent, describe, filler, correction, type Action } from "./actions";
 const el = (id: string) => document.getElementById(id)!;
 const field = (id: string) => el(id) as HTMLInputElement;
@@ -55,8 +75,9 @@ if (location.search === "?overlay") {
       width: d.w + "px",
       height: d.h + "px",
     });
-    // Captions of highlights sit below the frame, or above near the bottom.
-    node.classList.toggle("flip", d.y + d.h > innerHeight - 140);
+    text.style.removeProperty("left");
+    text.style.removeProperty("top");
+    place();
   });
   void listen<string>("erase", ({ payload: id }) => {
     for (const [key, node] of drawings) {
@@ -64,7 +85,9 @@ if (location.search === "?overlay") {
       node.remove();
       drawings.delete(key);
     }
+    place();
   });
+  window.addEventListener("resize", place);
   let fade = 0;
   void listen<string>("heard", ({ payload }) => {
     heard.textContent = "“" + payload + "”";
@@ -73,29 +96,110 @@ if (location.search === "?overlay") {
     fade = window.setTimeout(() => (heard.hidden = true), 4000);
   });
   let timeout = 0;
-  let typing = 0;
+  // Places the card where it covers nothing Skyfall drew or pointed at.
+  function place() {
+    // Use destination coordinates, even during the entry and move animations.
+    const frames = [...drawings.values()].map((node) => ({
+      x: parseFloat(node.style.left),
+      y: parseFloat(node.style.top),
+      width: node.offsetWidth,
+      height: node.offsetHeight,
+    }));
+    const occupied = [...frames];
+    [...drawings.values()].forEach((node, index) => {
+      const caption = node.firstElementChild as HTMLElement;
+      if (caption.hidden || !node.classList.contains("highlight")) return;
+      const frame = frames[index];
+      const spot = captionPosition(
+        frame,
+        caption.offsetWidth,
+        caption.offsetHeight,
+        { width: innerWidth, height: innerHeight },
+        occupied,
+      );
+      caption.style.left = spot.x - frame.x - node.clientLeft + "px";
+      caption.style.top = spot.y - frame.y - node.clientTop + "px";
+      occupied.push(spot);
+    });
+    if (card.hidden) return;
+    const w = card.offsetWidth;
+    const h = card.offsetHeight;
+    const margin = 32;
+    const top = 106;
+    const spots = [
+      { x: (innerWidth - w) / 2, y: top },
+      { x: (innerWidth - w) / 2, y: innerHeight - h - 72 },
+      { x: innerWidth - w - margin, y: top },
+      { x: margin, y: top },
+      { x: innerWidth - w - margin, y: innerHeight - h - 72 },
+      { x: margin, y: innerHeight - h - 72 },
+    ];
+    const busy = occupied.map((r) => new DOMRect(r.x, r.y, r.width, r.height));
+    if (!pointer.hidden) busy.push(pointer.getBoundingClientRect());
+    const covered = (s: { x: number; y: number }) =>
+      busy.reduce((sum, r) => {
+        const dx = Math.min(s.x + w, r.right + 12) - Math.max(s.x, r.left - 12);
+        const dy = Math.min(s.y + h, r.bottom + 12) - Math.max(s.y, r.top - 12);
+        return sum + (dx > 0 && dy > 0 ? dx * dy : 0);
+      }, 0);
+    // The first free spot wins; otherwise the least covered one.
+    const best = spots.reduce((a, b) => (covered(b) < covered(a) ? b : a));
+    card.style.left = Math.max(margin, best.x) + "px";
+    card.style.top = Math.max(top, best.y) + "px";
+  }
+  // Short answers read big; long ones shrink until they fit on screen.
+  function fit(text: string) {
+    const lines = text.split("\n").length;
+    const size =
+      text.length <= 60
+        ? 28
+        : text.length <= 160
+          ? 23
+          : text.length <= 420
+            ? 19
+            : 16;
+    const width = text.length <= 160 ? 640 : text.length <= 420 ? 720 : 820;
+    card.style.maxWidth = `min(${width}px, 86vw)`;
+    card.classList.toggle("center", lines === 1 && text.length <= 160);
+    for (let px = size; px >= 13; px--) {
+      card.style.fontSize = px + "px";
+      if (card.scrollHeight <= innerHeight * 0.72) break;
+    }
+  }
   void listen<string>("card", ({ payload }) => {
     pointer.hidden = true;
     window.clearTimeout(timeout);
-    window.clearInterval(typing);
-    const chars = Array.from(payload);
-    // Long answers type faster so they never take more than ~4 s to appear.
-    const delay = Math.max(8, Math.min(28, 4000 / chars.length));
-    let shown = 0;
-    card.textContent = "";
-    card.classList.toggle("long", chars.length > 150);
-    card.classList.add("typing");
+    // The whole answer is laid out at once, so the card never grows or jumps;
+    // words fade in quickly in reading order.
+    const words = payload.split(/(\s+)/);
+    const count = words.filter((w) => w.trim()).length;
+    const step = Math.min(45, 1100 / Math.max(1, count));
+    let index = 0;
+    card.classList.remove("leaving");
+    card.replaceChildren(
+      ...words.map((word) => {
+        if (!word.trim()) return document.createTextNode(word);
+        const span = document.createElement("span");
+        span.className = "w";
+        span.textContent = word;
+        span.style.animationDelay = index++ * step + "ms";
+        return span;
+      }),
+    );
+    // Restart the entrance animation for each new answer.
+    card.style.animation = "none";
     card.hidden = false;
-    typing = window.setInterval(() => {
-      card.textContent += chars[shown++] ?? "";
-      if (shown < chars.length) return;
-      window.clearInterval(typing);
-      card.classList.remove("typing");
-      timeout = window.setTimeout(
-        () => (card.hidden = true),
-        Math.max(15000, chars.length * 120),
-      );
-    }, delay);
+    fit(payload);
+    place();
+    void card.offsetWidth;
+    card.style.animation = "";
+    timeout = window.setTimeout(
+      () => {
+        card.classList.add("leaving");
+        timeout = window.setTimeout(() => (card.hidden = true), 180);
+      },
+      Math.max(15000, payload.length * 120),
+    );
   });
   void listen("unmark", () => (pointer.hidden = true));
   void listen<Mark>("mark", ({ payload: { x, y, text } }) => {
@@ -119,11 +223,39 @@ if (location.search === "?overlay") {
     label.style.left = right ? "auto" : "26px";
     label.style.right = right ? "26px" : "auto";
     pointer.hidden = false;
+    place();
   });
 } else {
   createIcons({
-    icons: { Mic, Settings2, Check },
+    icons: {
+      Settings,
+      Mic,
+      MicOff,
+      Check,
+      KeyRound,
+      Monitor,
+      Sparkles,
+      Plug,
+      History,
+      Keyboard,
+      Eye,
+      EyeOff,
+      Power,
+      ShieldCheck,
+      ScreenShare,
+      Trash2,
+    },
   });
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    ".reveal",
+  )) {
+    button.onclick = () => {
+      const input = field(button.dataset.for!);
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      button.setAttribute("aria-pressed", String(show));
+    };
+  }
   panel();
   void control("ready");
 }
@@ -139,7 +271,7 @@ function panel() {
   let live = 0;
   let transcribing = false;
   let note: string | null = null;
-  const context: string[] = [];
+  const context: Turn[] = [];
   let mode: "idle" | "listening" | "transcribing" | "running" = "idle";
   function status(message: unknown) {
     el("status").textContent = String(message);
@@ -149,8 +281,9 @@ function panel() {
     el("history").prepend(item);
   }
   const signal = el("signal");
-  const bars = Array.from({ length: 13 }, () => {
+  const bars = Array.from({ length: 11 }, (_, i) => {
     const bar = document.createElement("i");
+    bar.style.setProperty("--i", String(i));
     signal.append(bar);
     return bar;
   });
@@ -204,6 +337,8 @@ function panel() {
       ? "✓ Chave salva nas Chaves do macOS. Não precisa colar de novo."
       : "Nenhuma chave salva ainda.";
     el("keyState").dataset.saved = String(!!profile?.saved);
+    el("keyChip").textContent = profile?.saved ? "Chave salva" : "Sem chave";
+    el("keyChip").dataset.ok = String(!!profile?.saved);
     field("key").placeholder = profile?.saved
       ? "Salva nas Chaves · digite para substituir"
       : "Cole sua chave aqui";
@@ -241,12 +376,18 @@ function panel() {
   };
   async function checkScreen(request = false) {
     const allowed = await invoke<boolean>("screen_access", { request });
-    el("permission").textContent = allowed
-      ? "Gravação de Tela liberada"
+    const label = allowed
+      ? "Gravação liberada"
       : request
-        ? "Acesso pendente. Reabra o Skyfall após autorizar."
-        : "Gravação de Tela · solicitar acesso";
+        ? "Pendente · reabra o app"
+        : "Solicitar acesso";
+    el("permission").querySelector("span")!.textContent = label;
+    el("permission").title = allowed
+      ? "Gravação de Tela liberada"
+      : "Gravação de Tela · " + label;
     field("permission").disabled = allowed;
+    el("screenChip").textContent = allowed ? "Tela liberada" : "Sem tela";
+    el("screenChip").dataset.ok = String(allowed);
   }
   el("permission").onclick = () => checkScreen(true).catch(status);
   async function loadDisplays() {
@@ -312,13 +453,7 @@ function panel() {
   // "resume o que você leu" have something to refer to.
   let answer = "";
   function remember(pedido: string, resposta: string | null, erro?: string) {
-    context.push(
-      JSON.stringify({
-        pedido,
-        resposta: (resposta ?? "").slice(0, 1500),
-        ...(erro ? { erro } : {}),
-      }),
-    );
+    context.push({ pedido, resposta: (resposta ?? "").slice(0, 1500), erro });
     if (context.length > 10) context.shift();
   }
   async function openLocally(app: string) {
@@ -393,7 +528,7 @@ function panel() {
         }
         await invoke("run", {
           prompt,
-          context: context.slice(-10),
+          context: contextFor(prompt, context),
 
           automatic: field("auto").checked,
         });
@@ -408,7 +543,10 @@ function panel() {
         remember([prompt, ...heardInTask].join(" "), "", String(e));
         trace("failed: " + String(e));
         status(e);
-        await reply(String(e)).catch(status);
+        // A cancelled task makes way for the next answer; saying so would
+        // only flash over it.
+        if (!/^Cancelad[oa]/.test(String(e)))
+          await reply(String(e)).catch(status);
       }
     } finally {
       // Said too late for the task to read: run it next.
@@ -426,16 +564,33 @@ function panel() {
     void control("approve").catch(status);
   };
 
-  // The transcriber marks a phrase cut off mid-sentence with "..."; wait a
-  // moment for the rest instead of acting on half an instruction.
+  // Act only on the whole request. A short pause splits one sentence into two
+  // clips; running the first half alone gives an answer that the second half
+  // then replaces. So wait while more speech is still arriving: the user is
+  // talking again, or another clip is being transcribed. The transcriber also
+  // marks a phrase cut off mid-sentence with "...", which earns a longer wait.
+  let lastVoice = 0;
+  let noise = 0;
+  let settling = 0;
   function schedule(id: number) {
     clearTimeout(hold);
     const last = pending[pending.length - 1] ?? "";
-    if (/(\.\.\.|…)$/.test(last.trim())) {
-      hold = setTimeout(() => void drain(id), 2500);
-    } else {
+    const cut = /(\.\.\.|…)$/.test(last.trim());
+    settling ||= performance.now();
+    const check = () => {
+      if (id !== version) return;
+      const now = performance.now();
+      // A clip ends after ~540 ms of quiet, so 650 ms of quiet means no clip is
+      // still being recorded. Never wait more than 6 s in total.
+      const more = transcribing || now - lastVoice < 650;
+      if (more && now - settling < 6000) {
+        hold = setTimeout(check, 150);
+        return;
+      }
+      settling = 0;
       void drain(id);
-    }
+    };
+    hold = setTimeout(check, cut ? 1600 : 35);
   }
   async function drain(id: number) {
     if (mode === "running") return;
@@ -549,6 +704,7 @@ function panel() {
   void listen("stopped", () => {
     version++;
     clearTimeout(hold);
+    settling = 0;
     steered = [];
     pending.length = 0;
     transcribing = false;
@@ -559,11 +715,16 @@ function panel() {
   });
   void listen<number>("level", (e) => {
     if (!continuous) return;
+    // Same rule as the recorder: speech stands out from the room's steady
+    // noise (fans, music) and is above a fixed floor (peak 240 of 32768).
+    if (e.payload >= Math.max(noise * 2.5, 240 / 32768))
+      lastVoice = performance.now();
+    noise = noise * 0.98 + e.payload * 0.02;
     const volume = Math.min(1, Math.sqrt(e.payload) * 2.8);
     bars.forEach((bar, i) => {
-      const shape = 1 - Math.abs(i - 6) / 8;
+      const shape = 1 - Math.abs(i - 5) / 7;
       bar.style.height =
-        4 +
+        3 +
         volume * shape * (14 + 7 * Math.sin(i + performance.now() / 120)) +
         "px";
     });
